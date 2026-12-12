@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "attenuatorfm-bridge"
+version = "1.0.0"
+description = "Open-source multi-room Home Radio Bridge for AttenuatorFM (Google Cast, Home Assistant, Sonos, and custom backends)"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+dependencies = [
+    "flask>=3.0.0",
+    "gunicorn>=22.0.0; platform_system != 'Windows'",
+    "waitress>=3.0.0; platform_system == 'Windows'",
+    "requests>=2.31.0",
+    "python-dotenv>=1.0.0",
+]
+
+[project.optional-dependencies]
+cast = ["pychromecast>=14.0.0"]
+sonos = ["soco>=0.30.4"]
+eq = ["av>=12.0.0", "numpy>=1.26.0"]
+all = [
+    "pychromecast>=14.0.0",
+    "soco>=0.30.4",
+    "av>=12.0.0",
+    "numpy>=1.26.0",
+]
+
+[project.scripts]
+attenuatorfm-bridge = "bridge.server:main"
+
+[tool.setuptools.packages.find]
+include = ["bridge*"]

@@ -1,0 +1,310 @@
+"""Automated unit and HTTP API tests for AttenuatorFM Open Home Bridge."""
+
+from __future__ import annotations
+
+import tempfile
+import unittest
+from pathlib import Path
+from typing import Any
+from urllib.parse import unquote
+
+from bridge.backends.base import MultiBackendManager, NowPlayingInfo, SpeakerBackend, SpeakerInfo
+from bridge.config import BridgeConfig, is_private_client_ip, is_safe_public_stream_url
+from bridge.server import create_app
+
+
+class MockSpeakerBackend(SpeakerBackend):
+    name = "mock"
+
+    def __init__(self) -> None:
+        self._speakers = [
+            SpeakerInfo(name="Kitchen", is_group=False, backend="mock", model="Mock One"),
+            SpeakerInfo(name="Downstairs Group", is_group=True, backend="mock", model="Mock Group"),
+            SpeakerInfo(name="Living Room", is_group=False, backend="mock", model="Mock Five"),
+        ]
+        self._playing: dict[str, NowPlayingInfo] = {}
+
+    def discover_speakers(self, refresh: bool = False) -> list[SpeakerInfo]:
+        return list(self._speakers)
+
+    def play_stream(self, speaker: str, station: dict[str, Any], volume: int | None = None) -> NowPlayingInfo:
+        entry = NowPlayingInfo(
+            speaker=speaker,
+            title=str(station.get("title") or "Untitled"),
+            url=str(station.get("url") or ""),
+            slug=station.get("slug"),
+            country=str(station.get("country") or ""),
+            codec=str(station.get("codec") or ""),
+            bitrate=int(station.get("bitrate") or 0),
+            favicon=str(station.get("favicon") or ""),
+            volume=volume if volume is not None else 35,
+            external=False,
+        )
+        self._playing[speaker] = entry
+        return entry
+
+    def stop(self, speaker: str | None = None) -> list[str]:
+        if speaker:
+            if speaker in self._playing:
+                del self._playing[speaker]
+                return [speaker]
+            return []
+        stopped = list(self._playing.keys())
+        self._playing.clear()
+        return stopped
+
+    def set_volume(self, speaker: str, volume: int) -> int:
+        clamped = max(0, min(100, int(volume)))
+        if speaker in self._playing:
+            self._playing[speaker].volume = clamped
+        return clamped
+
+    def get_status(self, scan: bool = False) -> dict[str, NowPlayingInfo]:
+        return dict(self._playing)
+
+
+class BridgeAPITestCase(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmpdir = tempfile.TemporaryDirectory()
+        self.data_dir = Path(self.tmpdir.name)
+        self.backend = MockSpeakerBackend()
+        self.manager = MultiBackendManager([self.backend])
+
+    def tearDown(self) -> None:
+        self.tmpdir.cleanup()
+
+    def _make_client(self, **cfg_overrides: Any):
+        defaults: dict[str, Any] = {
+            "auth_mode": "pin",
+            "bridge_pin": "2026",
+            "bridge_token": "",
+            "session_secret": "test-session-secret-0123456789abcdef",
+            "enable_live_eq": False,
+            "data_dir": self.data_dir,
+        }
+        defaults.update(cfg_overrides)
+        cfg = BridgeConfig(**defaults)
+        app = create_app(config=cfg, backend_manager=self.manager)
+        app.testing = True
+        return app.test_client()
+
+    def _login_pin(self, client, pin: str = "2026", prefix: str = "/radio") -> str:
+        resp = client.post(
+            f"{prefix}/auth/app-login",
+            data={"redirect": "attenuator://auth-callback", "credential": pin},
+            follow_redirects=False,
+        )
+        self.assertEqual(resp.status_code, 302)
+        loc = resp.headers["Location"]
+        self.assertTrue(loc.startswith("attenuator://auth-callback#token="))
+        return unquote(loc.split("#token=", 1)[1])
+
+    def test_dual_mount_health(self) -> None:
+        client = self._make_client()
+        for path in ("/api/health", "/radio/api/health"):
+            res = client.get(path)
+            self.assertEqual(res.status_code, 200)
+            data = res.get_json()
+            self.assertEqual(data["status"], "ok")
+            self.assertTrue(data["catt_available"])
+            self.assertEqual(data["backends"], ["mock"])
+            self.assertEqual(data["auth_mode"], "pin")
+
+    def test_pin_auth_handoff_and_dual_routes(self) -> None:
+        client = self._make_client()
+
+        # Unauthenticated requests blocked
+        self.assertEqual(client.get("/api/speakers").status_code, 401)
+        self.assertEqual(client.get("/radio/auth/me").status_code, 401)
+
+        # Invalid redirect rejected (open-redirect defense)
+        bad = client.get("/radio/auth/app-login?redirect=https://evil.example/steal")
+        self.assertEqual(bad.status_code, 400)
+
+        # Login page renders
+        page = client.get("/radio/auth/app-login?redirect=attenuator://auth-callback")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn(b"HOME BRIDGE PIN", page.data)
+
+        # Wrong PIN rejected
+        wrong = client.post(
+            "/radio/auth/app-login",
+            data={"redirect": "attenuator://auth-callback", "credential": "0000"},
+        )
+        self.assertEqual(wrong.status_code, 401)
+
+        # Correct PIN yields signed bearer token
+        token = self._login_pin(client, pin="2026")
+        headers = {"Authorization": f"Bearer {token}"}
+
+        me = client.get("/radio/auth/me", headers=headers)
+        self.assertEqual(me.status_code, 200)
+        self.assertTrue(me.get_json()["authenticated"])
+
+        # Same token works on both /api/* and /radio/api/*
+        for path in ("/api/speakers", "/radio/api/speakers"):
+            spks = client.get(path, headers=headers)
+            self.assertEqual(spks.status_code, 200)
+            names = [s["name"] for s in spks.get_json()["speakers"]]
+            # Groups sorted first, then alphabetical rooms
+            self.assertEqual(names, ["Downstairs Group", "Kitchen", "Living Room"])
+
+    def test_static_token_auth(self) -> None:
+        client = self._make_client(auth_mode="token", bridge_token="super-secret-static-token")
+        self.assertEqual(client.get("/api/speakers").status_code, 401)
+
+        ok = client.get("/api/speakers", headers={"Authorization": "Bearer super-secret-static-token"})
+        self.assertEqual(ok.status_code, 200)
+
+        # App login form also accepts static token
+        resp = client.post(
+            "/auth/app-login",
+            data={"redirect": "attenuator://auth-callback", "credential": "super-secret-static-token"},
+        )
+        self.assertEqual(resp.status_code, 302)
+        self.assertTrue(resp.headers["Location"].startswith("attenuator://auth-callback#token="))
+
+    def test_none_auth_lan_and_public_guard(self) -> None:
+        client = self._make_client(auth_mode="none", allow_insecure_public=False)
+
+        # Loopback auto-handoff succeeds
+        lan_login = client.get(
+            "/radio/auth/app-login?redirect=attenuator://auth-callback",
+            environ_base={"REMOTE_ADDR": "127.0.0.1"},
+        )
+        self.assertEqual(lan_login.status_code, 302)
+        self.assertTrue(lan_login.headers["Location"].startswith("attenuator://auth-callback#token="))
+
+        # Tailscale CGNAT IP succeeds
+        ts_resp = client.get("/api/speakers", headers={"X-Forwarded-For": "100.100.12.34"})
+        self.assertEqual(ts_resp.status_code, 200)
+
+        # Public internet IP blocked
+        pub_login = client.get(
+            "/radio/auth/app-login?redirect=attenuator://auth-callback",
+            headers={"X-Forwarded-For": "8.8.8.8"},
+        )
+        self.assertEqual(pub_login.status_code, 403)
+        pub_api = client.get("/api/speakers", headers={"X-Forwarded-For": "8.8.8.8"})
+        self.assertEqual(pub_api.status_code, 401)
+
+    def test_presets_crud(self) -> None:
+        client = self._make_client(auth_mode="none")
+
+        # Starter preset present out of the box
+        initial = client.get("/api/presets").get_json()["presets"]
+        self.assertEqual(len(initial), 1)
+        self.assertEqual(initial[0]["slug"], "bbc-radio-1")
+
+        # Create custom preset
+        created = client.post(
+            "/api/presets",
+            json={
+                "title": "FIP Paris",
+                "url": "https://icecast.radiofrance.fr/fip-hifi.aac",
+                "country": "France",
+                "codec": "AAC",
+                "bitrate": 192,
+            },
+        )
+        self.assertEqual(created.status_code, 201)
+        slug = created.get_json()["preset"]["slug"]
+        self.assertEqual(slug, "fip-paris")
+
+        # Verify persisted via /radio/api/presets
+        listed = client.get("/radio/api/presets").get_json()["presets"]
+        self.assertEqual([p["slug"] for p in listed], ["bbc-radio-1", "fip-paris"])
+
+        # Delete custom preset
+        deleted = client.delete(f"/api/presets/{slug}")
+        self.assertEqual(deleted.status_code, 200)
+
+        # Deleting missing preset returns 404
+        missing = client.delete("/api/presets/does-not-exist")
+        self.assertEqual(missing.status_code, 404)
+
+    def test_playback_volume_and_stop_lifecycle(self) -> None:
+        client = self._make_client(auth_mode="none")
+
+        # Cast starter preset
+        cast = client.post(
+            "/radio/api/cast",
+            json={"preset": "bbc-radio-1", "speaker": "Downstairs Group", "volume": 40},
+        )
+        self.assertEqual(cast.status_code, 200)
+        self.assertEqual(cast.get_json()["cast"]["title"], "BBC Radio 1")
+        self.assertEqual(cast.get_json()["cast"]["volume"], 40)
+
+        # Status reflects active speaker
+        status = client.get("/api/status?scan=1").get_json()["now_playing"]
+        self.assertIn("Downstairs Group", status)
+
+        # Cast raw stream to second speaker
+        raw = client.post(
+            "/api/cast_raw",
+            json={
+                "speaker": "Kitchen",
+                "url": "https://stream.example.org/jazz.mp3",
+                "title": "Tokyo Late Jazz",
+                "volume": 25,
+            },
+        )
+        self.assertEqual(raw.status_code, 200)
+        self.assertEqual(raw.get_json()["cast"]["title"], "Tokyo Late Jazz")
+
+        # Volume updates and clamps to 0..100
+        vol = client.post("/api/volume", json={"speaker": "Kitchen", "volume": 150})
+        self.assertEqual(vol.status_code, 200)
+        self.assertEqual(vol.get_json()["volume"], 100)
+
+        # Stop single speaker
+        stop_one = client.post("/api/stop", json={"speaker": "Kitchen"})
+        self.assertEqual(stop_one.status_code, 200)
+        self.assertEqual(stop_one.get_json()["stopped"], ["Kitchen"])
+
+        # Stop remaining speakers
+        stop_all = client.post("/api/stop", json={})
+        self.assertEqual(stop_all.status_code, 200)
+        self.assertEqual(stop_all.get_json()["stopped"], ["Downstairs Group"])
+
+        # Status is now empty
+        self.assertEqual(client.get("/api/status").get_json()["now_playing"], {})
+
+    def test_live_eq_disabled_behavior(self) -> None:
+        client = self._make_client(auth_mode="none", enable_live_eq=False)
+        frames = client.get("/api/eq_frames?speaker=Kitchen")
+        self.assertEqual(frames.status_code, 200)
+        self.assertFalse(frames.get_json()["live"])
+
+        stream = client.get("/api/eq_stream?speaker=Kitchen")
+        self.assertEqual(stream.status_code, 503)
+
+    def test_ssrf_and_private_ip_guards(self) -> None:
+        # Private client IP checks
+        self.assertTrue(is_private_client_ip("127.0.0.1"))
+        self.assertTrue(is_private_client_ip("192.168.1.42"))
+        self.assertTrue(is_private_client_ip("10.0.0.12"))
+        self.assertTrue(is_private_client_ip("100.88.14.9"))  # Tailscale CGNAT
+        self.assertFalse(is_private_client_ip("8.8.8.8"))
+        self.assertFalse(is_private_client_ip("1.1.1.1"))
+
+        # SSRF stream URL checks
+        blocked_urls = [
+            "http://127.0.0.1:5005/api/health",
+            "http://localhost:8080/internal",
+            "http://192.168.1.10/stream.mp3",
+            "http://10.0.0.5/audio",
+            "http://169.254.169.254/latest/meta-data/",
+            "http://metadata.google.internal/computeMetadata/v1/",
+            "http://speaker.local/stream",
+            "file:///etc/passwd",
+            "ftp://1.1.1.1/file.mp3",
+        ]
+        for url in blocked_urls:
+            self.assertFalse(is_safe_public_stream_url(url), f"Expected SSRF block for {url}")
+
+        self.assertTrue(is_safe_public_stream_url("https://1.1.1.1/stream.mp3"))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,22 @@
+services:
+  attenuatorfm-bridge:
+    build: .
+    container_name: attenuatorfm-bridge
+    restart: unless-stopped
+    # Host networking is required on Linux for LAN mDNS (Google Cast) & SSDP (Sonos) auto-discovery.
+    # If using ONLY the Home Assistant backend, you may remove network_mode and use `ports: ["5005:5005"]`.
+    network_mode: host
+    env_file:
+      - .env
+    volumes:
+      - ./data:/data
+
+  # Optional Cloudflare Tunnel profile:
+  # Run with: CLOUDFLARE_TUNNEL_TOKEN=... docker compose --profile cloudflare up -d
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: attenuatorfm-cloudflared
+    restart: unless-stopped
+    profiles: ["cloudflare"]
+    network_mode: host
+    command: tunnel --no-autoupdate run --token ${CLOUDFLARE_TUNNEL_TOKEN}

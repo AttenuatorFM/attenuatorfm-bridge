@@ -1,0 +1,513 @@
+openapi: 3.1.0
+info:
+  title: AttenuatorFM Open Home Bridge API
+  version: 1.0.0
+  description: >
+    Open, self-hosted HTTP & SSE protocol for connecting AttenuatorFM (iOS & iPadOS)
+    to multi-room home speakers (Google Cast, Home Assistant, Sonos, and custom backends).
+    All routes are dual-mounted at both `/` and `/radio`.
+  license:
+    name: MIT
+    identifier: MIT
+
+servers:
+  - url: http://localhost:5005
+    description: Local LAN Bridge (root mount)
+  - url: http://localhost:5005/radio
+    description: Local LAN Bridge (/radio mount for AttenuatorFM v1.0.0)
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      description: Signed HMAC-SHA256 session token or static BRIDGE_TOKEN.
+  schemas:
+    SpeakerInfo:
+      type: object
+      required: [name, is_group, backend]
+      properties:
+        name:
+          type: string
+        is_group:
+          type: boolean
+        backend:
+          type: string
+          examples: [chromecast, homeassistant, sonos]
+        model:
+          type: string
+    Preset:
+      type: object
+      required: [slug, title, url]
+      properties:
+        slug:
+          type: string
+        title:
+          type: string
+        url:
+          type: string
+          format: uri
+        country:
+          type: string
+        codec:
+          type: string
+        bitrate:
+          type: integer
+        favicon:
+          type: string
+        homepage:
+          type: string
+        tags:
+          type: string
+    NowPlayingInfo:
+      type: object
+      required: [speaker, title, url]
+      properties:
+        speaker:
+          type: string
+        title:
+          type: string
+        url:
+          type: string
+          format: uri
+        slug:
+          type: string
+        country:
+          type: string
+        codec:
+          type: string
+        bitrate:
+          type: integer
+        favicon:
+          type: string
+        volume:
+          type: integer
+          minimum: 0
+          maximum: 100
+        track:
+          type: string
+        external:
+          type: boolean
+    EQFrame:
+      type: object
+      required: [seq, ts, bands, rms, peak]
+      properties:
+        seq:
+          type: integer
+        ts:
+          type: number
+        bands:
+          type: array
+          minItems: 16
+          maxItems: 16
+          items:
+            type: number
+            minimum: 0
+            maximum: 1
+        rms:
+          type: number
+        peak:
+          type: number
+
+security:
+  - BearerAuth: []
+
+paths:
+  /auth/app-login:
+    get:
+      summary: Interactive app sign-in page or LAN auto-handoff
+      security: []
+      parameters:
+        - name: redirect
+          in: query
+          required: true
+          schema:
+            type: string
+            const: attenuator://auth-callback
+      responses:
+        "200":
+          description: HTML sign-in form
+        "302":
+          description: Redirect to attenuator://auth-callback#token=<bearer>
+        "400":
+          description: Invalid redirect URI
+        "403":
+          description: AUTH_MODE=none blocked from public IP
+    post:
+      summary: Submit PIN or static token to receive app callback redirect
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [redirect, credential]
+              properties:
+                redirect:
+                  type: string
+                  const: attenuator://auth-callback
+                credential:
+                  type: string
+      responses:
+        "302":
+          description: Redirect to attenuator://auth-callback#token=<bearer>
+        "401":
+          description: Invalid PIN or token
+
+  /auth/me:
+    get:
+      summary: Verify bearer session token
+      responses:
+        "200":
+          description: Authenticated session metadata
+        "401":
+          description: Missing or expired token
+
+  /api/health:
+    get:
+      summary: Bridge health & capability discovery
+      security: []
+      responses:
+        "200":
+          description: Bridge status and active backends
+
+  /api/speakers:
+    get:
+      summary: List controllable speakers and speaker groups
+      parameters:
+        - name: refresh
+          in: query
+          schema:
+            type: string
+            enum: ["1", "true", "0", "false"]
+      responses:
+        "200":
+          description: Discovered speakers
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  speakers:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/SpeakerInfo"
+
+  /api/status:
+    get:
+      summary: Active playback status across speakers
+      parameters:
+        - name: scan
+          in: query
+          schema:
+            type: string
+            enum: ["1", "true", "0", "false"]
+      responses:
+        "200":
+          description: Map of speaker name to NowPlayingInfo
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  now_playing:
+                    type: object
+                    additionalProperties:
+                      $ref: "#/components/schemas/NowPlayingInfo"
+
+  /api/presets:
+    get:
+      summary: List saved household presets
+      responses:
+        "200":
+          description: Ordered list of presets
+    post:
+      summary: Create or update a saved preset
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Preset"
+      responses:
+        "201":
+          description: Saved preset
+        "400":
+          description: Missing title or url
+
+  /api/presets/{slug}:
+    delete:
+      summary: Delete a saved preset by slug
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Deleted
+        "404":
+          description: Preset not found
+
+  /api/cast:
+    post:
+      summary: Cast a saved preset to a speaker
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [preset, speaker]
+              properties:
+                preset:
+                  type: string
+                speaker:
+                  type: string
+                volume:
+                  type: integer
+                  minimum: 0
+                  maximum: 100
+      responses:
+        "200":
+          description: Playback started
+
+  /api/cast_raw:
+    post:
+      summary: Cast an arbitrary stream URL to a speaker
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [speaker, url]
+              properties:
+                speaker:
+                  type: string
+                url:
+                  type: string
+                  format: uri
+                title:
+                  type: string
+                country:
+                  type: string
+                codec:
+                  type: string
+                bitrate:
+                  type: integer
+                favicon:
+                  type: string
+                volume:
+                  type: integer
+      responses:
+        "200":
+          description: Playback started
+
+  /api/cast_search:
+    post:
+      summary: Search Radio-Browser by station name and cast top match
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+                speaker:
+                  type: string
+                volume:
+                  type: integer
+      responses:
+        "200":
+          description: Playback started
+
+  /api/stop:
+    post:
+      summary: Stop playback on one speaker or all speakers
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                speaker:
+                  type: string
+      responses:
+        "200":
+          description: Stopped speaker names
+
+  /api/volume:
+    post:
+      summary: Adjust speaker volume (0-100)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [speaker, volume]
+              properties:
+                speaker:
+                  type: string
+                volume:
+                  type: integer
+                  minimum: 0
+                  maximum: 100
+      responses:
+        "200":
+          description: Updated volume
+
+  /api/discover:
+    get:
+      summary: Browse or search global Radio-Browser stations
+      parameters:
+        - name: mode
+          in: query
+          schema:
+            type: string
+            enum: [top, search, country, tag]
+        - name: q
+          in: query
+          schema:
+            type: string
+        - name: country
+          in: query
+          schema:
+            type: string
+        - name: tag
+          in: query
+          schema:
+            type: string
+        - name: sort
+          in: query
+          schema:
+            type: string
+        - name: limit
+          in: query
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Matching stations
+
+  /api/probe_batch:
+    post:
+      summary: Concurrently probe public radio stream URLs (SSRF-protected)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [urls]
+              properties:
+                urls:
+                  type: array
+                  items:
+                    type: string
+                    format: uri
+      responses:
+        "200":
+          description: Probe status map keyed by URL
+
+  /api/ai_discover:
+    post:
+      summary: Natural-language mood/vibe radio station search
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [prompt]
+              properties:
+                prompt:
+                  type: string
+                limit:
+                  type: integer
+      responses:
+        "200":
+          description: Curated station list and summary
+
+  /api/ai_cast:
+    post:
+      summary: Natural-language mood search + instant cast
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [prompt]
+              properties:
+                prompt:
+                  type: string
+                speaker:
+                  type: string
+                volume:
+                  type: integer
+      responses:
+        "200":
+          description: Playback started
+
+  /api/track:
+    get:
+      summary: Read live ICY StreamTitle metadata from a public stream URL
+      parameters:
+        - name: url
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uri
+      responses:
+        "200":
+          description: Current track string
+
+  /api/eq_frames:
+    get:
+      summary: Poll recent 16-band FFT frames for an active speaker
+      parameters:
+        - name: speaker
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: since
+          in: query
+          schema:
+            type: integer
+        - name: delay
+          in: query
+          schema:
+            type: number
+      responses:
+        "200":
+          description: Batch of EQFrame objects
+
+  /api/eq_stream:
+    get:
+      summary: Stream real-time 30fps 16-band FFT frames over SSE
+      parameters:
+        - name: speaker
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: delay
+          in: query
+          schema:
+            type: number
+      responses:
+        "200":
+          description: text/event-stream of EQFrame JSON payloads
+        "429":
+          description: Max concurrent EQ streams exceeded
+        "503":
+          description: Live EQ disabled on bridge
