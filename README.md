@@ -4,7 +4,7 @@
 [![Protocol: Open Home Bridge v1.0](https://img.shields.io/badge/Protocol-Open%20Home%20Bridge%20v1.0-1f6feb.svg)](./SPEC.md)
 [![Python: 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776ab.svg)](./pyproject.toml)
 
-**Self-hosted multi-room home audio bridge for [AttenuatorFM](https://github.com/AttenuatorFM/attenuatorfm-bridge) (iOS & iPadOS).**
+**Self-hosted multi-room home audio bridge for [AttenuatorFM](https://attenuator.fm) (iOS & iPadOS).**
 
 Out of the box, AttenuatorFM runs **100% standalone** on your iPhone and iPad with local live radio playback, hardware FFT spectrum metering, and native AirPlay & Bluetooth output.
 
