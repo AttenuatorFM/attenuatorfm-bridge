@@ -14,12 +14,12 @@ STARTER_PRESETS: list[dict[str, Any]] = [
     {
         "slug": "bbc-radio-1",
         "title": "BBC Radio 1",
-        "url": "https://as-hls-ww-live.akamaized.net/pool_01505109/live/ww/bbc_radio_one/bbc_radio_one.isml/bbc_radio_one-audio=320000.norewind.m3u8",
+        "url": "https://a.files.bbci.co.uk/ms6/live/3441A116-B12E-4D2F-ACA8-C1984642FA4B/audio/simulcast/hls/nonuk/pc_hd_abr_v2/cf/bbc_radio_one.m3u8",
         "country": "United Kingdom",
         "countrycode": "GB",
         "tags": ["pop", "dance", "hits"],
         "codec": "HLS",
-        "bitrate": 320,
+        "bitrate": 96,
         "favicon": "https://www.bbc.co.uk/favicon.ico",
     }
 ]

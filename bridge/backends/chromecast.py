@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import logging
 import threading
+import time
 from typing import Any
 
 from bridge.backends.base import NowPlayingInfo, SpeakerBackend, SpeakerInfo
@@ -11,6 +13,10 @@ try:
     import pychromecast  # type: ignore
 except ImportError:
     pychromecast = None
+
+logger = logging.getLogger(__name__)
+
+IDLE_CAST_APP_IDS = {"", "E8C28D3C"}
 
 
 def _guess_mime(station: dict[str, Any]) -> str:
@@ -23,6 +29,14 @@ def _guess_mime(station: dict[str, Any]) -> str:
     return "audio/mpeg"
 
 
+def _hls_media_info(station: dict[str, Any], mime: str) -> dict[str, Any] | None:
+    """Explicit MPEG-TS hints prevent Default Media Receiver (CC1AD845) from misclassifying audio-only HLS."""
+    url = str(station.get("url") or "").lower()
+    if mime == "application/vnd.apple.mpegurl" or ".m3u8" in url:
+        return {"hlsSegmentFormat": "ts", "hlsVideoSegmentFormat": "mpeg2_ts"}
+    return None
+
+
 class ChromecastBackend(SpeakerBackend):
     name = "chromecast"
 
@@ -30,6 +44,10 @@ class ChromecastBackend(SpeakerBackend):
         self._lock = threading.Lock()
         self._devices: dict[str, Any] = {}
         self._now_playing: dict[str, NowPlayingInfo] = {}
+        self._session_ids: dict[str, str] = {}
+        self._started_at: dict[str, float] = {}
+        self._last_station: dict[str, dict[str, Any]] = {}
+        self._recovery_history: dict[str, list[float]] = {}
 
     @property
     def available(self) -> bool:
@@ -76,14 +94,19 @@ class ChromecastBackend(SpeakerBackend):
         if volume is not None:
             cast.set_volume(max(0.0, min(1.0, volume / 100.0)))
         mc = cast.media_controller
+        mime = _guess_mime(station)
         mc.play_media(
             station["url"],
-            _guess_mime(station),
+            mime,
             title=station.get("title") or "Live Radio",
             thumb=station.get("favicon") or None,
             stream_type="LIVE",
+            media_info=_hls_media_info(station, mime),
         )
         mc.block_until_active(timeout=10)
+        vol_level = getattr(getattr(cast, "status", None), "volume_level", None)
+        resolved_vol = volume if volume is not None else int(round((vol_level if vol_level is not None else 0.35) * 100))
+        sid = str(getattr(getattr(cast, "status", None), "session_id", "") or "").strip()
         entry = NowPlayingInfo(
             speaker=speaker,
             title=str(station.get("title") or "Live Radio"),
@@ -93,10 +116,13 @@ class ChromecastBackend(SpeakerBackend):
             codec=str(station.get("codec") or ""),
             bitrate=int(station.get("bitrate") or 0),
             favicon=str(station.get("favicon") or ""),
-            volume=volume if volume is not None else int(round((cast.status.volume_level or 0.35) * 100)),
+            volume=resolved_vol,
         )
         with self._lock:
             self._now_playing[speaker] = entry
+            self._session_ids[speaker] = sid
+            self._started_at[speaker] = time.time()
+            self._last_station[speaker] = dict(station)
         return entry
 
     def stop(self, speaker: str | None = None) -> list[str]:
@@ -111,6 +137,10 @@ class ChromecastBackend(SpeakerBackend):
                 pass
             with self._lock:
                 self._now_playing.pop(name, None)
+                self._session_ids.pop(name, None)
+                self._started_at.pop(name, None)
+                self._last_station.pop(name, None)
+                self._recovery_history.pop(name, None)
         return stopped
 
     def set_volume(self, speaker: str, volume: int) -> int:
@@ -122,31 +152,99 @@ class ChromecastBackend(SpeakerBackend):
                 self._now_playing[speaker].volume = clamped
         return clamped
 
+    def _is_cast_receiver_dropped(self, name: str, cast: Any) -> bool:
+        """Detect both explicit IDLE and CC1AD845 blank crash-and-relaunch (new session_id or UNKNOWN/empty media)."""
+        cur_app = str(getattr(cast, "app_id", "") or "").strip()
+        if cur_app in IDLE_CAST_APP_IDS:
+            return True
+        with self._lock:
+            expected_sid = self._session_ids.get(name, "")
+        cur_sid = str(getattr(getattr(cast, "status", None), "session_id", "") or "").strip()
+        if expected_sid and cur_sid and cur_sid != expected_sid:
+            return True
+        st = getattr(getattr(cast, "media_controller", None), "status", None)
+        if st is None:
+            return False
+        p_state = str(getattr(st, "player_state", "") or "").upper()
+        c_id = str(getattr(st, "content_id", "") or "").strip()
+        return p_state == "IDLE" or (p_state == "UNKNOWN" and not c_id)
+
+    def _try_self_heal(self, name: str) -> bool:
+        """Bounded self-healing recovery (max 3 retries per 15 min) when a bridge-started Cast stream crashes."""
+        now = time.time()
+        with self._lock:
+            existing = self._now_playing.get(name)
+            station = self._last_station.get(name)
+            started = self._started_at.get(name, 0.0)
+            if not existing or existing.external or not station or (now - started) < 12.0:
+                return False
+            history = [t for t in self._recovery_history.get(name, []) if (now - t) < 900.0]
+            self._recovery_history[name] = history
+            if len(history) >= 3:
+                return False
+            history.append(now)
+            vol = existing.volume
+            attempt = len(history)
+
+        try:
+            logger.warning("Cast session on %s ('%s') dropped unexpectedly; auto-recovering (%d/3)", name, station.get("title"), attempt)
+            self.play_stream(name, station, volume=vol)
+            return True
+        except Exception as exc:
+            logger.warning("Cast auto-recovery failed on %s: %s", name, exc)
+            return False
+
     def get_status(self, scan: bool = False) -> dict[str, NowPlayingInfo]:
-        if scan:
+        now = time.time()
+        # Lightweight liveness check on already-known active Cast sockets (detects blank CC1AD845 crash immediately)
+        for name in list(self._now_playing.keys()):
+            with self._lock:
+                cast = self._devices.get(name)
+                started = self._started_at.get(name, 0.0)
+                existing = self._now_playing.get(name)
+            if cast is None or not existing or (not existing.external and (now - started) < 12.0):
+                continue
+            try:
+                if self._is_cast_receiver_dropped(name, cast):
+                    if not self._try_self_heal(name):
+                        with self._lock:
+                            self._now_playing.pop(name, None)
+                            self._session_ids.pop(name, None)
+            except Exception:
+                continue
+
+        if scan and pychromecast is not None:
             self.discover_speakers(refresh=not bool(self._devices))
             for name, cast in list(self._devices.items()):
                 try:
                     cast.wait(timeout=3)
                     mc = cast.media_controller
                     st = mc.status
-                    if st and st.player_is_playing and st.content_id:
+                    p_state = str(getattr(st, "player_state", "") or "").upper() if st else "UNKNOWN"
+                    c_id = str(getattr(st, "content_id", "") or "").strip() if st else ""
+                    if st and p_state in {"PLAYING", "BUFFERING"} and c_id:
                         vol = int(round((cast.status.volume_level or 0.35) * 100)) if cast.status else None
+                        cur_sid = str(getattr(getattr(cast, "status", None), "session_id", "") or "").strip()
                         with self._lock:
                             existing = self._now_playing.get(name)
-                            if existing and existing.url == st.content_id:
+                            if existing and existing.url == c_id:
                                 existing.volume = vol
+                                if cur_sid:
+                                    self._session_ids[name] = cur_sid
                             else:
                                 self._now_playing[name] = NowPlayingInfo(
                                     speaker=name,
                                     title=str(st.title or "External Cast"),
-                                    url=str(st.content_id),
+                                    url=c_id,
                                     volume=vol,
                                     external=True,
                                 )
-                    elif st and st.player_is_idle:
-                        with self._lock:
-                            self._now_playing.pop(name, None)
+                                self._session_ids[name] = cur_sid
+                    elif self._is_cast_receiver_dropped(name, cast):
+                        if not self._try_self_heal(name):
+                            with self._lock:
+                                self._now_playing.pop(name, None)
+                                self._session_ids.pop(name, None)
                 except Exception:
                     continue
         with self._lock:

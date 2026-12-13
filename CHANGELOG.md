@@ -1,0 +1,18 @@
+# Changelog
+
+All notable changes to **AttenuatorFM Open Home Bridge** are documented here.
+The HTTP/SSE wire protocol remains **100% backward-compatible** across all `1.0.x` releases — no configuration changes are required when upgrading.
+
+## [1.0.1] - 2026-12-13
+
+### Reliability & HLS Stability (Google Cast & Home Assistant)
+- **Chromecast HLS MPEG-TS hints:** Pass `media_info={"hlsSegmentFormat": "ts", "hlsVideoSegmentFormat": "mpeg2_ts"}` when casting `.m3u8` live radio streams so Default Media Receiver (`CC1AD845`) properly handles audio-only MPEG-TS streams.
+- **Blank `CC1AD845` crash detection:** Track receiver `session_id` and `player_state` (`PLAYING` / `BUFFERING`) in `get_status()` so if a speaker or multi-room Cast group crashes and auto-relaunches blank, AttenuatorFM never stays falsely stuck showing "Playing".
+- **Self-healing Cast recovery:** Automatically re-cast bridge-initiated sessions that drop unexpectedly without an explicit `/api/stop` (bounded to 3 retries per 15 minutes).
+- **Home Assistant backend improvements:** Send `application/vnd.apple.mpegurl` + `media_info` HLS hints for `.m3u8` streams and prune `media_player.*` entities that transition to `unavailable` or `unknown`.
+- **Official BBC Radio 1 Master HLS starter preset:** Switched Preset 1 (`bbc-radio-1`) from the unofficial raw 320 kbps Akamai media playlist to BBC's official worldwide CloudFront Master HLS manifest (`nonuk/pc_hd_abr_v2/cf/bbc_radio_one.m3u8`), preventing ~5-minute OOM drops on Cast speaker groups.
+- **Home Assistant Add-on:** Bumped to `1.0.1` so Home Assistant Supervisor offers a 1-click update with zero breaking config changes.
+
+## [1.0.0] - 2026-12-12
+
+- Initial open-source release (MIT): Open Bridge Protocol v1.0 (`SPEC.md`, `openapi.yaml`), Google Cast / Home Assistant / Sonos backends, PIN/Token/LAN auth, 30 fps live server-side FFT SSE, Docker & Home Assistant Add-on.

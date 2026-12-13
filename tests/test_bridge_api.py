@@ -305,6 +305,112 @@ class BridgeAPITestCase(unittest.TestCase):
 
         self.assertTrue(is_safe_public_stream_url("https://1.1.1.1/stream.mp3"))
 
+    def test_chromecast_hls_hints_and_crash_self_heal(self) -> None:
+        from types import SimpleNamespace
+        from bridge.backends.chromecast import ChromecastBackend
+
+        played_calls: list[dict[str, Any]] = []
+
+        class FakeMediaController:
+            def __init__(self) -> None:
+                self.status = SimpleNamespace(player_state="PLAYING", content_id="", title="")
+
+            def play_media(self, url: str, mime: str, **kwargs: Any) -> None:
+                played_calls.append({"url": url, "mime": mime, **kwargs})
+                self.status = SimpleNamespace(player_state="PLAYING", content_id=url, title=kwargs.get("title", ""))
+
+            def block_until_active(self, timeout: float = 10) -> None:
+                pass
+
+        class FakeCast:
+            def __init__(self) -> None:
+                self.app_id = "CC1AD845"
+                self.status = SimpleNamespace(volume_level=0.35, session_id="sess-1")
+                self.media_controller = FakeMediaController()
+
+            def wait(self, timeout: float = 8) -> None:
+                pass
+
+            def set_volume(self, level: float) -> None:
+                self.status.volume_level = level
+
+            def quit_app(self) -> None:
+                self.app_id = ""
+
+        backend = ChromecastBackend()
+        fake = FakeCast()
+        backend._devices["Downstairs"] = fake
+
+        station = {
+            "slug": "bbc-radio-1",
+            "title": "BBC Radio 1",
+            "url": "https://a.files.bbci.co.uk/ms6/live/3441A116-B12E-4D2F-ACA8-C1984642FA4B/audio/simulcast/hls/nonuk/pc_hd_abr_v2/cf/bbc_radio_one.m3u8",
+            "codec": "HLS",
+            "bitrate": 96,
+        }
+        backend.play_stream("Downstairs", station, volume=33)
+        self.assertEqual(len(played_calls), 1)
+        self.assertEqual(played_calls[0]["mime"], "application/vnd.apple.mpegurl")
+        self.assertEqual(
+            played_calls[0]["media_info"],
+            {"hlsSegmentFormat": "ts", "hlsVideoSegmentFormat": "mpeg2_ts"},
+        )
+
+        # Simulate blank CC1AD845 OOM-crash & relaunch past 12s startup grace
+        backend._started_at["Downstairs"] -= 60.0
+        fake.status.session_id = "sess-2-blank"
+        fake.media_controller.status = SimpleNamespace(player_state="UNKNOWN", content_id="", title="")
+
+        # get_status() should detect the blank relaunch and auto-recover cleanly
+        status = backend.get_status(scan=False)
+        self.assertIn("Downstairs", status)
+        self.assertEqual(len(played_calls), 2)
+
+        # Exhaust recovery budget (3 retries in 15 min) -> should prune cleanly so app drops to Standby
+        for _ in range(3):
+            backend._started_at["Downstairs"] -= 60.0
+            fake.status.session_id = f"sess-crash-{_}"
+            fake.media_controller.status = SimpleNamespace(player_state="UNKNOWN", content_id="", title="")
+            status = backend.get_status(scan=False)
+        self.assertNotIn("Downstairs", status)
+
+    def test_homeassistant_hls_payload_and_unavailable_pruning(self) -> None:
+        from unittest.mock import MagicMock, patch
+        from bridge.backends.homeassistant import HomeAssistantBackend
+
+        ha = HomeAssistantBackend("http://ha.local:8123", "tok")
+        ha._name_to_entity["Living Room"] = "media_player.living_room"
+
+        mock_post = MagicMock()
+        mock_post.raise_for_status.return_value = None
+        with patch("bridge.backends.homeassistant.requests.post", return_value=mock_post) as patched_post:
+            ha.play_stream(
+                "Living Room",
+                {
+                    "title": "BBC Radio 1",
+                    "url": "https://a.files.bbci.co.uk/ms6/live/test/bbc_radio_one.m3u8",
+                    "codec": "HLS",
+                },
+            )
+            sent_json = patched_post.call_args.kwargs["json"]
+            self.assertEqual(sent_json["media_content_type"], "application/vnd.apple.mpegurl")
+            self.assertEqual(
+                sent_json["extra"]["media_info"],
+                {"hlsSegmentFormat": "ts", "hlsVideoSegmentFormat": "mpeg2_ts"},
+            )
+
+        mock_get = MagicMock(ok=True)
+        mock_get.json.return_value = [
+            {
+                "entity_id": "media_player.living_room",
+                "state": "unavailable",
+                "attributes": {"friendly_name": "Living Room"},
+            }
+        ]
+        with patch("bridge.backends.homeassistant.requests.get", return_value=mock_get):
+            st = ha.get_status(scan=True)
+            self.assertNotIn("Living Room", st)
+
 
 if __name__ == "__main__":
     unittest.main()

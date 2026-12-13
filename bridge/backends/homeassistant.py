@@ -81,14 +81,19 @@ class HomeAssistantBackend(SpeakerBackend):
         entity_id = self._entity_for(speaker)
         if volume is not None:
             self.set_volume(speaker, volume)
+        url_str = str(station["url"])
+        is_hls = ".m3u8" in url_str.lower() or str(station.get("codec") or "").lower() == "hls"
+        extra: dict[str, Any] = {
+            "title": station.get("title") or "Live Radio",
+            "thumb": station.get("favicon") or "",
+        }
+        if is_hls:
+            extra["media_info"] = {"hlsSegmentFormat": "ts", "hlsVideoSegmentFormat": "mpeg2_ts"}
         payload = {
             "entity_id": entity_id,
-            "media_content_id": station["url"],
-            "media_content_type": "music",
-            "extra": {
-                "title": station.get("title") or "Live Radio",
-                "thumb": station.get("favicon") or "",
-            },
+            "media_content_id": url_str,
+            "media_content_type": "application/vnd.apple.mpegurl" if is_hls else "music",
+            "extra": extra,
         }
         resp = requests.post(
             f"{self.base_url}/api/services/media_player/play_media",
@@ -177,7 +182,7 @@ class HomeAssistantBackend(SpeakerBackend):
                                         volume=vol,
                                         external=True,
                                     )
-                        elif item.get("state") in {"idle", "off", "standby"}:
+                        elif item.get("state") in {"idle", "off", "standby", "unavailable", "unknown"}:
                             with self._lock:
                                 self._now_playing.pop(friendly, None)
             except Exception:

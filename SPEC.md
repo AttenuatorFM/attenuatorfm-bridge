@@ -125,11 +125,11 @@ Response (`200 OK`):
     "Living Room": {
       "speaker": "Living Room",
       "title": "BBC Radio 1",
-      "url": "https://lstn.lv/bbcradio.m3u8?station=bbc_radio_one&bitrate=320000",
+      "url": "https://a.files.bbci.co.uk/ms6/live/3441A116-B12E-4D2F-ACA8-C1984642FA4B/audio/simulcast/hls/nonuk/pc_hd_abr_v2/cf/bbc_radio_one.m3u8",
       "slug": "bbc-radio-1",
       "country": "United Kingdom",
-      "codec": "AAC",
-      "bitrate": 320,
+      "codec": "HLS",
+      "bitrate": 96,
       "favicon": "https://...",
       "volume": 35,
       "track": "Artist - Song Title",
@@ -229,3 +229,13 @@ When casting to network speakers, the mobile device does not decode the audio st
 
 - **`GET /api/eq_frames?speaker=<name>&since=<seq>&delay=1.8`** (`application/json`):
   Polling fallback returning `{ "live": true, "frames": [ ... ] }`.
+
+---
+
+## 5. Stream Reliability & HLS Best Practices (v1.0.1+)
+
+Live internet radio streams — especially MPEG-TS HLS (`.m3u8`) feeds from public broadcasters (BBC, Al Jazeera, ORF, SRF, NHK) — expose two common failure modes on smart speakers and multi-room groups:
+
+1. **Google Cast `CC1AD845` HLS MPEG-TS hints:** When casting `.m3u8` URLs to Google Cast or Home Assistant Cast entities, backends **SHOULD** pass `content_type: "application/vnd.apple.mpegurl"` alongside `media_info: {"hlsSegmentFormat": "ts", "hlsVideoSegmentFormat": "mpeg2_ts"}`, and prefer official **Master HLS manifests** (`#EXT-X-STREAM-INF`) over bare `.norewind.m3u8` media playlists to avoid receiver buffer/RAM crashes on multi-room group leaders.
+2. **Blank Receiver Crash Detection & Self-Healing Recovery:** When `CC1AD845` OOM-crashes on a speaker group, it often auto-relaunches blank with the same `app_id` (`CC1AD845`) but a new `session_id` and `player_state: UNKNOWN` / empty `content_id`. Bridges **SHOULD** check both `session_id` and `player_state` (`PLAYING`/`BUFFERING`) in `GET /api/status` — never relying solely on `app_id` — and MAY implement bounded self-healing recovery (e.g., max 3 automatic re-casts per 15 minutes for bridge-initiated streams when `POST /api/stop` was not called).
+3. **Home Assistant `unavailable` / `unknown` Pruning:** When a `media_player.*` entity transitions to `idle`, `off`, `standby`, `unavailable`, or `unknown`, prune it from `now_playing` so AttenuatorFM immediately reflects Standby.
