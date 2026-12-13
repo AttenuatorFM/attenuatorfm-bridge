@@ -49,6 +49,15 @@ class BridgeConfig:
     ha_token: str = field(default_factory=lambda: os.getenv("HA_TOKEN", "").strip())
     ha_entities: list[str] = field(default_factory=lambda: _parse_csv(os.getenv("HA_ENTITIES")))
 
+    # Speaker filtering & Cast reliability options
+    ignore_local_audio_inputs: bool = field(
+        default_factory=lambda: _parse_bool(os.getenv("IGNORE_LOCAL_AUDIO_INPUTS"), True)
+    )
+    ignore_speakers: list[str] = field(default_factory=lambda: _parse_csv(os.getenv("IGNORE_SPEAKERS")))
+    cast_self_heal: bool = field(
+        default_factory=lambda: _parse_bool(os.getenv("CAST_SELF_HEAL"), True)
+    )
+
     # Optional server-side 30fps FFT EQ streaming
     enable_live_eq: bool = field(default_factory=lambda: _parse_bool(os.getenv("ENABLE_LIVE_EQ"), True))
     max_concurrent_eq_streams: int = field(

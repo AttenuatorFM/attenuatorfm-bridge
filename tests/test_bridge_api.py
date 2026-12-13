@@ -434,6 +434,22 @@ class BridgeAPITestCase(unittest.TestCase):
         # Even if scan runs, AUX local audio must never pollute now_playing
         self.assertNotIn("TV Speaker Left", backend.get_status(scan=False))
 
+        # When opt-out is explicitly configured, local inputs are not filtered
+        opt_out = ChromecastBackend(ignore_local_audio_inputs=False, cast_self_heal=False)
+        self.assertFalse(opt_out._is_local_hardware_input(aux_cast))
+
+    def test_ignore_speakers_denylist_filters_discovery_and_status(self) -> None:
+        manager = MultiBackendManager([self.backend], ignore_speakers=["Kitchen", "  living room  "])
+        names = [s.name for s in manager.discover_speakers()]
+        self.assertEqual(names, ["Downstairs Group"])
+
+        # Ignored speaker is also excluded from merged get_status()
+        self.backend.play_stream("Kitchen", {"title": "AUX", "url": "cast://BDC14BAC/Kitchen"})
+        self.backend.play_stream("Downstairs Group", {"title": "BBC Radio 1", "url": "https://example.org/r1.m3u8"})
+        st = manager.get_status(scan=False)
+        self.assertIn("Downstairs Group", st)
+        self.assertNotIn("Kitchen", st)
+
 
 if __name__ == "__main__":
     unittest.main()

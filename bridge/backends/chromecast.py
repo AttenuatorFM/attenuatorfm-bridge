@@ -42,7 +42,14 @@ def _hls_media_info(station: dict[str, Any], mime: str) -> dict[str, Any] | None
 class ChromecastBackend(SpeakerBackend):
     name = "chromecast"
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        *,
+        ignore_local_audio_inputs: bool = True,
+        cast_self_heal: bool = True,
+    ) -> None:
+        self.ignore_local_audio_inputs = ignore_local_audio_inputs
+        self.cast_self_heal = cast_self_heal
         self._lock = threading.Lock()
         self._devices: dict[str, Any] = {}
         self._now_playing: dict[str, NowPlayingInfo] = {}
@@ -155,7 +162,9 @@ class ChromecastBackend(SpeakerBackend):
         return clamped
 
     def _is_local_hardware_input(self, cast: Any) -> bool:
-        """Ignore wired/local-input pseudo-Cast apps (e.g. AUX, Line-In, Optical, Bluetooth)."""
+        """Ignore wired/local-input pseudo-Cast apps (e.g. AUX, Line-In, Optical, Bluetooth) when enabled."""
+        if not self.ignore_local_audio_inputs:
+            return False
         cur_app = str(getattr(cast, "app_id", "") or "").strip()
         if cur_app in LOCAL_INPUT_CAST_APP_IDS:
             return True
@@ -191,6 +200,8 @@ class ChromecastBackend(SpeakerBackend):
 
     def _try_self_heal(self, name: str) -> bool:
         """Bounded self-healing recovery (max 3 retries per 15 min) when a bridge-started Cast stream crashes."""
+        if not self.cast_self_heal:
+            return False
         now = time.time()
         with self._lock:
             existing = self._now_playing.get(name)

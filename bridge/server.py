@@ -30,12 +30,17 @@ def build_backend_manager(config: BridgeConfig) -> MultiBackendManager:
     instances: list[SpeakerBackend] = []
     for name in config.backends:
         if name in {"chromecast", "cast"}:
-            instances.append(ChromecastBackend())
+            instances.append(
+                ChromecastBackend(
+                    ignore_local_audio_inputs=config.ignore_local_audio_inputs,
+                    cast_self_heal=config.cast_self_heal,
+                )
+            )
         elif name in {"homeassistant", "ha"}:
             instances.append(HomeAssistantBackend(config.ha_url, config.ha_token, config.ha_entities))
         elif name == "sonos":
             instances.append(SonosBackend())
-    return MultiBackendManager(instances)
+    return MultiBackendManager(instances, ignore_speakers=config.ignore_speakers)
 
 
 def create_app(

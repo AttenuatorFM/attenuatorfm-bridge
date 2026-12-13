@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "attenuatorfm-bridge"
-version = "1.0.2"
+version = "1.0.3"
 description = "Open-source multi-room Home Radio Bridge for AttenuatorFM (Google Cast, Home Assistant, Sonos, and custom backends)"
 readme = "README.md"
 license = { text = "MIT" }

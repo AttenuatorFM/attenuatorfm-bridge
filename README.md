@@ -140,11 +140,22 @@ When prompted by Windows Defender Firewall, allow **Private networks** so your i
 | `HA_URL` | *(empty)* | Home Assistant base URL (e.g. `http://homeassistant.local:8123`). |
 | `HA_TOKEN` | *(empty)* | Home Assistant Long-Lived Access Token. |
 | `HA_ENTITIES` | *(all)* | Optional comma-separated allowlist of `media_player.*` entity IDs. |
+| `IGNORE_LOCAL_AUDIO_INPUTS` | `true` | Ignore wired/local-input pseudo-Cast apps (`BDC14BAC` / `Local Audio` / `AUX` / `Line-In` / `Optical` / `Bluetooth` / `HDMI`) during status scans while keeping those speakers available to cast to. |
+| `IGNORE_SPEAKERS` | *(empty)* | Optional comma-separated speaker names to completely hide from discovery and playback status across all backends (e.g. `TV Speaker Left,TV Speaker Right`). |
+| `CAST_SELF_HEAL` | `true` | Automatically re-cast a bridge-started Cast stream if the receiver crashes unexpectedly mid-stream (bounded to 3 retries / 15 min). |
 | `ENABLE_LIVE_EQ` | `true` | Optional 30 fps server-side FFT analyzer (`PyAV` + `NumPy`) for live Cast VFD metering. |
 | `MAX_CONCURRENT_EQ_STREAMS` | `4` | Upper limit of simultaneous SSE FFT subscribers to protect low-power hosts. |
 | `AI_PROVIDER` | `none` | Optional Mood/Vibe station concierge: `none`, `gemini`, `openai`, or `ollama`. |
 | `DEFAULT_VOLUME` | `35` | Default startup speaker volume (`0–100`). |
 | `DATA_DIR` | `./data` | Persistent directory for `presets.json`. |
+
+### TV / AUX Speakers & Multi-Room Tuning (Choose Your Mode)
+
+If you have Cast-enabled speakers wired to a TV or turntable via AUX/Optical (e.g., Google Home Max, Bang & Olufsen, JBL, Marshall), choose whichever mode fits your household best in `.env` or the Home Assistant Add-on **Configuration** tab:
+
+- **Keep speakers castable, ignore wired TV/AUX status *(Default)*:** `IGNORE_LOCAL_AUDIO_INPUTS=true` — your TV speakers stay in the speaker picker if you ever want to cast radio to them, but wired `AUX` / `Local Audio` sessions never hijack AttenuatorFM's active playback view.
+- **Hide dedicated TV/room speakers completely:** Set `IGNORE_SPEAKERS=TV Speaker Left,TV Speaker Right` (works across Chromecast, Home Assistant, and Sonos) to exclude specific speakers from both the picker and status scans.
+- **Combine both** (or set `IGNORE_LOCAL_AUDIO_INPUTS=false` if you explicitly want wired AUX inputs reported in `/api/status`).
 
 ---
 

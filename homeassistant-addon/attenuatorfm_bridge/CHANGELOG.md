@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.3
+
+- **New Add-on Configuration Options:** You can now toggle `ignore_local_audio_inputs` (default `true`), set a comma-separated `ignore_speakers` denylist across all backends (e.g., `TV Speaker Left,TV Speaker Right`), and toggle `cast_self_heal` (default `true`) right in the Home Assistant Add-on Configuration tab.
+
 ## 1.0.2
 
 - **Ignore Wired AUX / Local Audio Inputs on Cast Speakers:** Hardware local-input pseudo-Cast sessions (`BDC14BAC` / `Local Audio` / `AUX` / `Optical` / `Line-In`) are excluded from active radio `now_playing` state so TV audio never interferes with casting to other rooms.

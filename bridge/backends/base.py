@@ -91,9 +91,20 @@ class SpeakerBackend(ABC):
 class MultiBackendManager:
     """Combines multiple SpeakerBackend instances (e.g. Cast + Sonos + Home Assistant)."""
 
-    def __init__(self, backends: list[SpeakerBackend]) -> None:
+    def __init__(
+        self,
+        backends: list[SpeakerBackend],
+        *,
+        ignore_speakers: list[str] | None = None,
+    ) -> None:
         self.backends = [b for b in backends if b.available]
         self._speaker_owner: dict[str, SpeakerBackend] = {}
+        self._ignored_speakers: set[str] = {
+            name.strip().lower() for name in (ignore_speakers or []) if name.strip()
+        }
+
+    def _is_ignored(self, speaker_name: str) -> bool:
+        return speaker_name.strip().lower() in self._ignored_speakers
 
     @property
     def is_available(self) -> bool:
@@ -105,6 +116,8 @@ class MultiBackendManager:
         for backend in self.backends:
             try:
                 for spk in backend.discover_speakers(refresh=refresh):
+                    if self._is_ignored(spk.name):
+                        continue
                     if spk.name not in seen:
                         seen.add(spk.name)
                         self._speaker_owner[spk.name] = backend
@@ -149,6 +162,8 @@ class MultiBackendManager:
         for backend in self.backends:
             try:
                 for name, entry in backend.get_status(scan=scan).items():
+                    if self._is_ignored(name):
+                        continue
                     merged[name] = entry
                     self._speaker_owner.setdefault(name, backend)
             except Exception:

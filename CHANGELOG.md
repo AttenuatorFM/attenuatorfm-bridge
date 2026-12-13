@@ -3,6 +3,14 @@
 All notable changes to **AttenuatorFM Open Home Bridge** are documented here.
 The HTTP/SSE wire protocol remains **100% backward-compatible** across all `1.0.x` releases — no configuration changes are required when upgrading.
 
+## [1.0.3] - 2026-12-13
+
+### Configurable Speaker Filtering & Cast Watchdog Options
+- **`IGNORE_LOCAL_AUDIO_INPUTS` *(default: `true`)*:** Toggle filtering of hardware local-input pseudo-Cast sessions (`BDC14BAC` / `Local Audio` / `AUX` / `Line-In` / `Optical` / `Bluetooth` / `HDMI`).
+- **`IGNORE_SPEAKERS` *(default: empty)*:** Comma-separated speaker denylist applied across **all** backends (`chromecast`, `homeassistant`, `sonos`) to completely hide dedicated TV or unwanted speakers from discovery and status.
+- **`CAST_SELF_HEAL` *(default: `true`)*:** Toggle automatic bounded Cast crash recovery on or off.
+- **Home Assistant Add-on `1.0.3`:** Exposed `ignore_local_audio_inputs`, `ignore_speakers`, and `cast_self_heal` directly in the Home Assistant Add-on Configuration UI and documented all modes in `README.md` & `.env.example`.
+
 ## [1.0.2] - 2026-12-13
 
 ### Chromecast Local-Input / AUX Filtering
