@@ -3,6 +3,11 @@
 All notable changes to **AttenuatorFM Open Home Bridge** are documented here.
 The HTTP/SSE wire protocol remains **100% backward-compatible** across all `1.0.x` releases — no configuration changes are required when upgrading.
 
+## [1.0.2] - 2026-12-13
+
+### Chromecast Local-Input / AUX Filtering
+- **Ignore hardware local-input pseudo-Cast apps (`BDC14BAC` / `Local Audio` / `AUX` / `Line-In` / `Optical` / `Bluetooth` / `HDMI`):** Speakers with wired TV/AUX inputs no longer pollute `now_playing` as active radio streams while remaining available as selectable Cast targets.
+
 ## [1.0.1] - 2026-12-13
 
 ### Reliability & HLS Stability (Google Cast & Home Assistant)

@@ -411,6 +411,29 @@ class BridgeAPITestCase(unittest.TestCase):
             st = ha.get_status(scan=True)
             self.assertNotIn("Living Room", st)
 
+    def test_chromecast_ignores_wired_aux_local_audio(self) -> None:
+        from types import SimpleNamespace
+        from bridge.backends.chromecast import ChromecastBackend
+
+        class FakeAuxCast:
+            def __init__(self) -> None:
+                self.app_id = "BDC14BAC"
+                self.app_display_name = "Local Audio"
+                self.status = SimpleNamespace(volume_level=0.4, session_id="aux-1", status_text="AUX")
+                self.media_controller = SimpleNamespace(
+                    status=SimpleNamespace(player_state="PLAYING", content_id="", title="AUX")
+                )
+
+            def wait(self, timeout: float = 3) -> None:
+                pass
+
+        backend = ChromecastBackend()
+        aux_cast = FakeAuxCast()
+        backend._devices["TV Speaker Left"] = aux_cast
+        self.assertTrue(backend._is_local_hardware_input(aux_cast))
+        # Even if scan runs, AUX local audio must never pollute now_playing
+        self.assertNotIn("TV Speaker Left", backend.get_status(scan=False))
+
 
 if __name__ == "__main__":
     unittest.main()

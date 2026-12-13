@@ -1,6 +1,6 @@
 name: "AttenuatorFM Home Bridge"
 description: "Multi-room home radio bridge for AttenuatorFM (Google Cast, Home Assistant media_player, Sonos)"
-version: "1.0.1"
+version: "1.0.2"
 slug: "attenuatorfm_bridge"
 init: false
 arch:

@@ -17,6 +17,8 @@ except ImportError:
 logger = logging.getLogger(__name__)
 
 IDLE_CAST_APP_IDS = {"", "E8C28D3C"}
+LOCAL_INPUT_CAST_APP_IDS = {"BDC14BAC"}
+LOCAL_INPUT_LABELS = {"local audio", "aux", "aux in", "line-in", "line in", "optical", "bluetooth", "hdmi"}
 
 
 def _guess_mime(station: dict[str, Any]) -> str:
@@ -152,10 +154,28 @@ class ChromecastBackend(SpeakerBackend):
                 self._now_playing[speaker].volume = clamped
         return clamped
 
+    def _is_local_hardware_input(self, cast: Any) -> bool:
+        """Ignore wired/local-input pseudo-Cast apps (e.g. AUX, Line-In, Optical, Bluetooth)."""
+        cur_app = str(getattr(cast, "app_id", "") or "").strip()
+        if cur_app in LOCAL_INPUT_CAST_APP_IDS:
+            return True
+        st = getattr(getattr(cast, "media_controller", None), "status", None)
+        c_id = str(getattr(st, "content_id", "") or "").strip() if st else ""
+        if c_id.startswith(("http://", "https://")):
+            return False
+        app_name = str(getattr(cast, "app_display_name", "") or "").strip().lower()
+        status_text = str(getattr(getattr(cast, "status", None), "status_text", "") or "").strip().lower()
+        ms_title = str(getattr(st, "title", "") or "").strip().lower() if st else ""
+        return (
+            app_name in LOCAL_INPUT_LABELS
+            or status_text in LOCAL_INPUT_LABELS
+            or ms_title in LOCAL_INPUT_LABELS
+        )
+
     def _is_cast_receiver_dropped(self, name: str, cast: Any) -> bool:
         """Detect both explicit IDLE and CC1AD845 blank crash-and-relaunch (new session_id or UNKNOWN/empty media)."""
         cur_app = str(getattr(cast, "app_id", "") or "").strip()
-        if cur_app in IDLE_CAST_APP_IDS:
+        if cur_app in IDLE_CAST_APP_IDS or cur_app in LOCAL_INPUT_CAST_APP_IDS:
             return True
         with self._lock:
             expected_sid = self._session_ids.get(name, "")
@@ -218,6 +238,11 @@ class ChromecastBackend(SpeakerBackend):
             for name, cast in list(self._devices.items()):
                 try:
                     cast.wait(timeout=3)
+                    if self._is_local_hardware_input(cast):
+                        with self._lock:
+                            self._now_playing.pop(name, None)
+                            self._session_ids.pop(name, None)
+                        continue
                     mc = cast.media_controller
                     st = mc.status
                     p_state = str(getattr(st, "player_state", "") or "").upper() if st else "UNKNOWN"

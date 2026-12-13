@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.2
+
+- **Ignore Wired AUX / Local Audio Inputs on Cast Speakers:** Hardware local-input pseudo-Cast sessions (`BDC14BAC` / `Local Audio` / `AUX` / `Optical` / `Line-In`) are excluded from active radio `now_playing` state so TV audio never interferes with casting to other rooms.
+
 ## 1.0.1
 
 - **HLS & Multi-Room Cast Reliability:** Added `hlsSegmentFormat: "ts"` hints for `.m3u8` live radio streams on both Home Assistant and Google Cast backends.
