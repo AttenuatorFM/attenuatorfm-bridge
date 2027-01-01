@@ -147,7 +147,9 @@ When prompted by Windows Defender Firewall, allow **Private networks** so your i
 | `MAX_CONCURRENT_EQ_STREAMS` | `4` | Upper limit of simultaneous SSE FFT subscribers to protect low-power hosts. |
 | `AI_PROVIDER` | `none` | Optional Mood/Vibe station concierge: `none`, `gemini`, `openai`, or `ollama`. |
 | `DEFAULT_VOLUME` | `35` | Default startup speaker volume (`0–100`). |
-| `DATA_DIR` | `./data` | Persistent directory for `presets.json`. |
+| `ENABLE_SCHEDULER` | `true` | Enable the local Program Timer (`/api/schedules`) for automatic morning/recurring radio starts. |
+| `BRIDGE_TIMEZONE` | *(system)* | Optional IANA timezone for Program Timer schedules (e.g. `Europe/Berlin`, `America/New_York`). |
+| `DATA_DIR` | `./data` | Persistent directory for `presets.json` and `schedules.json`. |
 
 ### TV / AUX Speakers & Multi-Room Tuning (Choose Your Mode)
 

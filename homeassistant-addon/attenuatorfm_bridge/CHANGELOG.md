@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.0
+
+- **Local Program Timer (`/api/schedules`):** Schedule multiple concurrent radio wake-ups across Google Cast, Home Assistant `media_player.*`, and Sonos speakers using any of the 48,000+ stations in AttenuatorFM — with Gentle Wake-Up Fade-In (`8% → target`), Vacation Pause All, and instant `Test Now`.
+- **Optional `bridge_timezone` Configuration:** Override the bridge scheduler timezone (e.g., `Europe/Berlin`, `America/New_York`) directly in the Add-on Configuration tab, or leave blank to use your host's local timezone.
+
 ## 1.0.4
 
 - **Respect Voice & Google Home Stops (Strict Crash-Only Self-Heal):** Fixed an issue where stopping a Chromecast/Nest speaker via Google Assistant / Gemini voice commands (*"turn off the radio"* / *"pause"*) could trigger automatic playback recovery 5–20 seconds later. Self-healing now triggers strictly on genuine `CC1AD845` stream faults (`ERROR` / `FINISHED` / blank OOM relaunch) and never fights intentional stops or app switches.

@@ -1,6 +1,6 @@
 name: "AttenuatorFM Home Bridge"
 description: "Multi-room home radio bridge for AttenuatorFM (Google Cast, Home Assistant media_player, Sonos)"
-version: "1.0.4"
+version: "1.1.0"
 slug: "attenuatorfm_bridge"
 init: false
 arch:
@@ -21,6 +21,7 @@ options:
   ignore_local_audio_inputs: true
   ignore_speakers: ""
   cast_self_heal: true
+  bridge_timezone: ""
   enable_live_eq: true
   default_volume: 35
   ai_provider: "none"
@@ -36,6 +37,7 @@ schema:
   ignore_local_audio_inputs: bool
   ignore_speakers: str?
   cast_self_heal: bool
+  bridge_timezone: str?
   enable_live_eq: bool
   default_volume: int(0,100)
   ai_provider: list(none|gemini|openai|ollama)

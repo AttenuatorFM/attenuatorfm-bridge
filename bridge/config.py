@@ -73,6 +73,8 @@ class BridgeConfig:
 
     # Defaults & storage
     default_volume: int = field(default_factory=lambda: max(0, min(100, int(os.getenv("DEFAULT_VOLUME", "35")))))
+    bridge_timezone: str = field(default_factory=lambda: (os.getenv("BRIDGE_TIMEZONE") or os.getenv("TZ") or "").strip())
+    enable_scheduler: bool = field(default_factory=lambda: _parse_bool(os.getenv("ENABLE_SCHEDULER"), True))
     data_dir: Path = field(default_factory=lambda: Path(os.getenv("DATA_DIR", "./data")).resolve())
 
     @property

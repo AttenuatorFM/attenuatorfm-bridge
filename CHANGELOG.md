@@ -3,6 +3,14 @@
 All notable changes to **AttenuatorFM Open Home Bridge** are documented here.
 The HTTP/SSE wire protocol remains **100% backward-compatible** across all `1.0.x` releases — no configuration changes are required when upgrading.
 
+## [1.1.0] - 2027-01-01
+
+### Local Program Timer / Radio Start Scheduler (`/api/schedules`)
+- **Multiple Concurrent Schedules Across All Backends:** Built-in DST-safe local scheduler (`bridge/scheduler.py`, persisted in `data/schedules.json`) working seamlessly with **Google Cast**, **Home Assistant `media_player.*`**, and **Sonos** — using any of the 48,000+ stations in AttenuatorFM or custom stream URLs with zero cloud voice-routine flakiness.
+- **Gentle Wake-Up Fade-In & Vacation Pause:** Optional smooth `8% → target` 24-second volume ramp (aborts immediately if you stop or switch stations), global **Vacation Pause All** (`POST /api/schedules/pause_all`), one-shot auto-disable, duplicate-fire protection, SSRF stream URL validation, and **`POST /api/schedules/{id}/run`** (`Test Now`).
+- **Open Protocol & Spec Updated:** Documented `/api/schedules*` (dual-mounted on `/*` and `/radio/*`) in `SPEC.md`, `openapi.yaml`, `README.md`, and `.env.example` (`BRIDGE_TIMEZONE`, `ENABLE_SCHEDULER`).
+- **Home Assistant Add-on `1.1.0`:** Added `bridge_timezone` config option and expanded unit test suite (`14 / 14` passing).
+
 ## [1.0.4] - 2027-01-01
 
 ### Strict Crash-Only Cast Self-Healing (Voice / Nest / Gemini Compatibility)

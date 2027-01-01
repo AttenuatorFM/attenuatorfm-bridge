@@ -148,6 +148,17 @@ Response (`200 OK`):
   ```
 - **`DELETE /api/presets/{slug}`** → Removes the matching preset. Returns `200 OK` `{ "status": "deleted", "slug": "..." }` or `404 Not Found`.
 
+### 3.4b Program Timer / Radio Schedules (`v1.1+`)
+
+Local persistent radio start scheduler supporting multiple concurrent schedules across any speaker/group backend and any station URL (including all 48,000+ directory stations):
+
+- **`GET /api/schedules`** → `{ "paused_all": false, "timezone": "Europe/Berlin", "server_time": "06:45", "schedules": [ Schedule, ... ] }`
+- **`POST /api/schedules`** → Create or update a schedule (`time` in 24h `HH:MM`, `speaker`, and `station: { title, url, ... }` required; optional `id`, `name`, `days` array of `mon`..`sun` or empty `[]` for one-shot, `volume` `5..100`, `fade_in` boolean, `enabled` boolean). Returns `201 Created`.
+- **`PATCH /api/schedules/{id}`** → Partial update (e.g. `{ "enabled": false }`, `{ "time": "07:00" }`). Returns `200 OK` or `404`.
+- **`DELETE /api/schedules/{id}`** → Delete a schedule. Returns `200 OK` or `404`.
+- **`POST /api/schedules/{id}/run`** → Trigger immediately (**Test Now**). Returns `200 OK` `{ "status": "triggered", "schedule": ..., "cast": ... }`.
+- **`POST /api/schedules/pause_all`** → Toggle global **Vacation Pause** (`{ "paused_all": true | false }`) without deleting saved schedules.
+
 ### 3.5 Playback & Volume Control
 
 - **`POST /api/cast`** — Play a saved preset by slug:

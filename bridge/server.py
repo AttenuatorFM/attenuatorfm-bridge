@@ -24,6 +24,7 @@ from bridge.backends.sonos import SonosBackend
 from bridge.config import BridgeConfig
 from bridge.directory import discover_stations, fetch_icy_track, probe_batch
 from bridge.presets_store import PresetsStore
+from bridge.scheduler import RadioScheduler
 
 
 def build_backend_manager(config: BridgeConfig) -> MultiBackendManager:
@@ -46,13 +47,23 @@ def build_backend_manager(config: BridgeConfig) -> MultiBackendManager:
 def create_app(
     config: BridgeConfig | None = None,
     backend_manager: MultiBackendManager | None = None,
+    start_scheduler: bool = True,
 ) -> Flask:
     cfg = config or BridgeConfig()
     presets = PresetsStore(cfg.data_dir / "presets.json")
     manager = backend_manager or build_backend_manager(cfg)
     eq_hub = EQHub(enabled=cfg.enable_live_eq, max_streams=cfg.max_concurrent_eq_streams)
+    scheduler = RadioScheduler(
+        data_file=cfg.data_dir / "schedules.json",
+        backend_manager=manager,
+        eq_hub=eq_hub,
+        timezone_name=cfg.bridge_timezone,
+    )
+    if start_scheduler and cfg.enable_scheduler:
+        scheduler.start()
 
     flask_app = Flask(__name__)
+    flask_app.config["RADIO_SCHEDULER"] = scheduler
 
     def require_auth() -> Response | None:
         if not is_authorized(request, cfg):
@@ -88,6 +99,8 @@ def create_app(
                 "backends": [b.name for b in manager.backends],
                 "ai_enabled": cfg.ai_enabled,
                 "live_eq_enabled": eq_hub.enabled,
+                "schedules_enabled": cfg.enable_scheduler,
+                "timezone": scheduler.tz_name,
                 "auth_mode": cfg.auth_mode,
                 "default_volume": cfg.default_volume,
             }
@@ -126,6 +139,51 @@ def create_app(
         if not presets.delete_preset(slug):
             return jsonify({"error": f"Preset '{slug}' not found."}), 404
         return jsonify({"status": "deleted", "slug": slug})
+
+    # --- Program Timer / Radio Schedules CRUD ---
+    def api_schedules() -> Response:
+        if err := require_auth():
+            return err
+        if request.method == "POST":
+            body = request.get_json(silent=True) or {}
+            try:
+                saved = scheduler.upsert_schedule(body)
+                return jsonify({"status": "saved", "schedule": saved}), 201
+            except ValueError as exc:
+                return jsonify({"error": str(exc)}), 400
+        return jsonify(scheduler.list_payload())
+
+    def api_schedules_pause_all() -> Response:
+        if err := require_auth():
+            return err
+        body = request.get_json(silent=True) or {}
+        return jsonify(scheduler.set_paused_all(bool(body.get("paused_all", False))))
+
+    def api_schedule_item(sched_id: str) -> Response:
+        if err := require_auth():
+            return err
+        if request.method == "DELETE":
+            if not scheduler.delete_schedule(sched_id):
+                return jsonify({"error": f"Schedule '{sched_id}' not found."}), 404
+            return jsonify({"status": "deleted", "id": sched_id})
+        body = request.get_json(silent=True) or {}
+        try:
+            updated = scheduler.patch_schedule(sched_id, body)
+            if updated is None:
+                return jsonify({"error": f"Schedule '{sched_id}' not found."}), 404
+            return jsonify({"status": "updated", "schedule": updated})
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+
+    def api_schedule_run(sched_id: str) -> Response:
+        if err := require_auth():
+            return err
+        try:
+            return jsonify(scheduler.execute_schedule(sched_id, manual=True))
+        except KeyError as exc:
+            return jsonify({"error": str(exc)}), 404
+        except Exception as exc:
+            return jsonify({"error": str(exc)}), 500
 
     # --- Cast / Playback / Volume / Stop ---
     def api_cast() -> Response:
@@ -320,6 +378,10 @@ def create_app(
     register_dual("/api/status", ["GET"], api_status)
     register_dual("/api/presets", ["GET", "POST"], api_presets)
     register_dual("/api/presets/<slug>", ["DELETE"], api_delete_preset)
+    register_dual("/api/schedules", ["GET", "POST"], api_schedules)
+    register_dual("/api/schedules/pause_all", ["POST"], api_schedules_pause_all)
+    register_dual("/api/schedules/<sched_id>", ["PATCH", "PUT", "DELETE"], api_schedule_item)
+    register_dual("/api/schedules/<sched_id>/run", ["POST"], api_schedule_run)
     register_dual("/api/cast", ["POST"], api_cast)
     register_dual("/api/cast_raw", ["POST"], api_cast_raw)
     register_dual("/api/cast_search", ["POST"], api_cast_search)

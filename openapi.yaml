@@ -251,6 +251,70 @@ paths:
         "404":
           description: Preset not found
 
+  /api/schedules:
+    get:
+      summary: List Program Timer radio schedules and Vacation Pause status
+      responses:
+        "200":
+          description: Schedules payload with timezone and next-run labels
+    post:
+      summary: Create or update a radio start schedule
+      responses:
+        "201":
+          description: Saved schedule
+        "400":
+          description: Validation or SSRF error
+
+  /api/schedules/pause_all:
+    post:
+      summary: Toggle global Vacation Pause for all schedules
+      responses:
+        "200":
+          description: Updated schedules payload
+
+  /api/schedules/{id}:
+    patch:
+      summary: Partially update a schedule (e.g. toggle enabled or change time)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Updated schedule
+        "404":
+          description: Schedule not found
+    delete:
+      summary: Delete a schedule by ID
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Deleted
+        "404":
+          description: Schedule not found
+
+  /api/schedules/{id}/run:
+    post:
+      summary: Trigger a schedule immediately (Test Now)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Triggered playback
+        "404":
+          description: Schedule not found
+
   /api/cast:
     post:
       summary: Cast a saved preset to a speaker

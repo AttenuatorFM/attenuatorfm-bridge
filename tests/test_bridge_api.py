@@ -84,7 +84,7 @@ class BridgeAPITestCase(unittest.TestCase):
         }
         defaults.update(cfg_overrides)
         cfg = BridgeConfig(**defaults)
-        app = create_app(config=cfg, backend_manager=self.manager)
+        app = create_app(config=cfg, backend_manager=self.manager, start_scheduler=False)
         app.testing = True
         return app.test_client()
 
@@ -530,6 +530,113 @@ class BridgeAPITestCase(unittest.TestCase):
         status = backend.get_status(scan=False)
         self.assertIn("Downstairs", status)
         self.assertEqual(len(played_calls), 2)
+
+    def test_program_timer_schedules_api_and_execution(self) -> None:
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+
+        cfg = BridgeConfig(
+            auth_mode="none",
+            data_dir=self.data_dir,
+            enable_live_eq=False,
+            bridge_timezone="Europe/Berlin",
+        )
+        app = create_app(config=cfg, backend_manager=MultiBackendManager([self.backend]), start_scheduler=False)
+        scheduler = app.config["RADIO_SCHEDULER"]
+        scheduler.validate_ssrf = False
+        client = app.test_client()
+
+        # 1. Create two concurrent schedules via dual-mounted routes
+        r1 = client.post(
+            "/api/schedules",
+            json={
+                "name": "Weekday Wake-Up",
+                "time": "06:45",
+                "days": ["mon", "tue", "wed", "thu", "fri"],
+                "speaker": "Downstairs Group",
+                "volume": 30,
+                "fade_in": True,
+                "station": {
+                    "title": "BBC Radio 1",
+                    "url": "https://a.files.bbci.co.uk/ms6/live/test/bbc_radio_one.m3u8",
+                    "country": "United Kingdom",
+                    "codec": "HLS",
+                    "bitrate": 96,
+                },
+            },
+        )
+        self.assertEqual(r1.status_code, 201)
+        s1_id = r1.get_json()["schedule"]["id"]
+
+        r2 = client.post(
+            "/radio/api/schedules",
+            json={
+                "name": "One-Shot Kitchen",
+                "time": "06:45",
+                "days": [],
+                "speaker": "Kitchen",
+                "volume": 22,
+                "fade_in": False,
+                "station": {
+                    "title": "Radio Swiss Jazz",
+                    "url": "https://stream.srg-ssr.ch/m/rsj/mp3_128",
+                    "country": "Switzerland",
+                    "codec": "MP3",
+                    "bitrate": 128,
+                },
+            },
+        )
+        self.assertEqual(r2.status_code, 201)
+        s2_id = r2.get_json()["schedule"]["id"]
+
+        # 2. List returns both schedules + timezone
+        listed = client.get("/radio/api/schedules").get_json()
+        self.assertEqual(listed["timezone"], "Europe/Berlin")
+        self.assertFalse(listed["paused_all"])
+        self.assertEqual(len(listed["schedules"]), 2)
+
+        # 3. Manual 'Test Now' triggers immediately & starts Gentle Fade-In at 8%
+        run_resp = client.post(f"/api/schedules/{s1_id}/run", json={})
+        self.assertEqual(run_resp.status_code, 200)
+        self.assertEqual(run_resp.get_json()["cast"]["volume"], 8)
+        self.assertEqual(run_resp.get_json()["schedule"]["last_status"], "ok")
+
+        # 4. Due-check fires both schedules once at Mon 06:45, prevents double-fire, and auto-disables one-shot
+        mon_0645 = datetime(2027, 1, 4, 6, 45, 10, tzinfo=ZoneInfo("Europe/Berlin"))
+        due_1 = scheduler.check_due_schedules(now=mon_0645)
+        due_2 = scheduler.check_due_schedules(now=mon_0645)
+        self.assertEqual(set(due_1), {s1_id, s2_id})
+        self.assertEqual(due_2, [])
+        import time as _t
+        _t.sleep(0.15)
+        after = {s["id"]: s for s in client.get("/api/schedules").get_json()["schedules"]}
+        self.assertTrue(after[s1_id]["enabled"])
+        self.assertFalse(after[s2_id]["enabled"])
+
+        # 5. Vacation Pause blocks due runs without deleting schedules
+        paused = client.post("/api/schedules/pause_all", json={"paused_all": True}).get_json()
+        self.assertTrue(paused["paused_all"])
+        tue_0645 = datetime(2027, 1, 5, 6, 45, 10, tzinfo=ZoneInfo("Europe/Berlin"))
+        self.assertEqual(scheduler.check_due_schedules(now=tue_0645), [])
+
+        # 6. PATCH & DELETE lifecycle
+        patch = client.patch(f"/radio/api/schedules/{s1_id}", json={"time": "07:00", "volume": 34})
+        self.assertEqual(patch.status_code, 200)
+        self.assertEqual(patch.get_json()["schedule"]["time"], "07:00")
+        self.assertEqual(client.delete(f"/api/schedules/{s2_id}").status_code, 200)
+        self.assertEqual(len(client.get("/api/schedules").get_json()["schedules"]), 1)
+
+        # 7. SSRF guard rejects localhost/LAN stream URLs when enabled
+        scheduler.validate_ssrf = True
+        bad = client.post(
+            "/api/schedules",
+            json={
+                "time": "08:00",
+                "speaker": "Kitchen",
+                "station": {"title": "Internal", "url": "http://127.0.0.1:5005/api/health"},
+            },
+        )
+        self.assertEqual(bad.status_code, 400)
 
 
 if __name__ == "__main__":
