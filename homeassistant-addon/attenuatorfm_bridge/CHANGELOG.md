@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.4
+
+- **Respect Voice & Google Home Stops (Strict Crash-Only Self-Heal):** Fixed an issue where stopping a Chromecast/Nest speaker via Google Assistant / Gemini voice commands (*"turn off the radio"* / *"pause"*) could trigger automatic playback recovery 5–20 seconds later. Self-healing now triggers strictly on genuine `CC1AD845` stream faults (`ERROR` / `FINISHED` / blank OOM relaunch) and never fights intentional stops or app switches.
+
 ## 1.0.3
 
 - **New Add-on Configuration Options:** You can now toggle `ignore_local_audio_inputs` (default `true`), set a comma-separated `ignore_speakers` denylist across all backends (e.g., `TV Speaker Left,TV Speaker Right`), and toggle `cast_self_heal` (default `true`) right in the Home Assistant Add-on Configuration tab.

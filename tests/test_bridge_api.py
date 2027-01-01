@@ -450,6 +450,87 @@ class BridgeAPITestCase(unittest.TestCase):
         self.assertIn("Downstairs Group", st)
         self.assertNotIn("Kitchen", st)
 
+    def test_chromecast_voice_stop_never_auto_restarts(self) -> None:
+        from types import SimpleNamespace
+        from bridge.backends.chromecast import ChromecastBackend
+
+        played_calls: list[dict[str, Any]] = []
+
+        class FakeMediaController:
+            def __init__(self) -> None:
+                self.status = SimpleNamespace(player_state="PLAYING", idle_reason=None, content_id="", title="")
+
+            def play_media(self, url: str, mime: str, **kwargs: Any) -> None:
+                played_calls.append({"url": url, "mime": mime, **kwargs})
+                self.status = SimpleNamespace(
+                    player_state="PLAYING", idle_reason=None, content_id=url, title=kwargs.get("title", "")
+                )
+
+            def block_until_active(self, timeout: float = 10) -> None:
+                pass
+
+        class FakeCast:
+            def __init__(self) -> None:
+                self.app_id = "CC1AD845"
+                self.status = SimpleNamespace(volume_level=0.35, session_id="sess-1")
+                self.media_controller = FakeMediaController()
+
+            def wait(self, timeout: float = 8) -> None:
+                pass
+
+            def set_volume(self, level: float) -> None:
+                self.status.volume_level = level
+
+            def quit_app(self) -> None:
+                self.app_id = ""
+
+        station = {
+            "slug": "mix-megapol",
+            "title": "Mix Megapol",
+            "url": "https://example.org/mixmegapol.mp3",
+            "codec": "MP3",
+            "bitrate": 128,
+        }
+
+        # Every deliberate user/voice/app stop must clear state WITHOUT auto-restarting
+        deliberate_stop_cases = [
+            ("voice_stop_exited_app", "", "UNKNOWN", None, ""),
+            ("backdrop_idle", "E8C28D3C", "UNKNOWN", None, ""),
+            ("voice_pause", "CC1AD845", "PAUSED", None, station["url"]),
+            ("cast_idle_cancelled", "CC1AD845", "IDLE", "CANCELLED", station["url"]),
+            ("spotify_takeover", "CC32E753", "PLAYING", None, "spotify:track:123"),
+        ]
+        for label, app_id, p_state, idle_reason, content_id in deliberate_stop_cases:
+            played_calls.clear()
+            backend = ChromecastBackend(cast_self_heal=True)
+            fake = FakeCast()
+            backend._devices["Downstairs"] = fake
+            backend.play_stream("Downstairs", station, volume=30)
+            self.assertEqual(len(played_calls), 1)
+
+            backend._started_at["Downstairs"] -= 60.0
+            fake.app_id = app_id
+            fake.media_controller.status = SimpleNamespace(
+                player_state=p_state, idle_reason=idle_reason, content_id=content_id, title=""
+            )
+            status = backend.get_status(scan=False)
+            self.assertNotIn("Downstairs", status, f"{label}: speaker should clear to Standby")
+            self.assertEqual(len(played_calls), 1, f"{label}: deliberate stop must NEVER auto-restart")
+
+        # Genuine stream fault (CC1AD845 still active + IDLE:ERROR) MUST still auto-recover
+        played_calls.clear()
+        backend = ChromecastBackend(cast_self_heal=True)
+        fake = FakeCast()
+        backend._devices["Downstairs"] = fake
+        backend.play_stream("Downstairs", station, volume=30)
+        backend._started_at["Downstairs"] -= 60.0
+        fake.media_controller.status = SimpleNamespace(
+            player_state="IDLE", idle_reason="ERROR", content_id=station["url"], title=""
+        )
+        status = backend.get_status(scan=False)
+        self.assertIn("Downstairs", status)
+        self.assertEqual(len(played_calls), 2)
+
 
 if __name__ == "__main__":
     unittest.main()

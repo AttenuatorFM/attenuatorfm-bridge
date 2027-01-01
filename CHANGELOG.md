@@ -3,6 +3,12 @@
 All notable changes to **AttenuatorFM Open Home Bridge** are documented here.
 The HTTP/SSE wire protocol remains **100% backward-compatible** across all `1.0.x` releases — no configuration changes are required when upgrading.
 
+## [1.0.4] - 2027-01-01
+
+### Strict Crash-Only Cast Self-Healing (Voice / Nest / Gemini Compatibility)
+- **Respect Google Assistant / Gemini voice stops & Google Home app controls:** Restricted `CAST_SELF_HEAL` strictly to genuine `CC1AD845` stream faults (`IDLE` with `ERROR` / `FINISHED`, or a blank OOM crash-relaunch with a new `session_id` and empty media). Saying *"Hey Google, stop / turn off the radio"*, *"pause"*, or switching to another Cast app now clears `now_playing` immediately and **never** auto-restarts playback.
+- **Home Assistant Add-on `1.0.4`:** Bumped add-on release with the strict crash-only Chromecast fix and expanded unit test suite (`13 / 13` tests).
+
 ## [1.0.3] - 2026-12-13
 
 ### Configurable Speaker Filtering & Cast Watchdog Options

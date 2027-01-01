@@ -181,22 +181,41 @@ class ChromecastBackend(SpeakerBackend):
             or ms_title in LOCAL_INPUT_LABELS
         )
 
-    def _is_cast_receiver_dropped(self, name: str, cast: Any) -> bool:
-        """Detect both explicit IDLE and CC1AD845 blank crash-and-relaunch (new session_id or UNKNOWN/empty media)."""
+    def _classify_receiver_state(self, name: str, cast: Any) -> str:
+        """
+        Classify a tracked Cast receiver as:
+          - 'active'  : playing or buffering normally
+          - 'stopped' : deliberate user/voice stop, pause, cancel, or app takeover -> NEVER auto-restart
+          - 'crashed' : genuine CC1AD845 stream fault (IDLE:ERROR / IDLE:FINISHED) or blank OOM relaunch
+                        (CC1AD845 still active with new session_id + UNKNOWN/empty media) -> eligible for self-heal
+        """
         cur_app = str(getattr(cast, "app_id", "") or "").strip()
-        if cur_app in IDLE_CAST_APP_IDS or cur_app in LOCAL_INPUT_CAST_APP_IDS:
-            return True
+        if cur_app != "CC1AD845":
+            # Receiver exited CC1AD845 (voice "stop"/"turn off", Backdrop, AUX, or another app took over)
+            return "stopped"
         with self._lock:
             expected_sid = self._session_ids.get(name, "")
         cur_sid = str(getattr(getattr(cast, "status", None), "session_id", "") or "").strip()
-        if expected_sid and cur_sid and cur_sid != expected_sid:
-            return True
         st = getattr(getattr(cast, "media_controller", None), "status", None)
-        if st is None:
-            return False
-        p_state = str(getattr(st, "player_state", "") or "").upper()
-        c_id = str(getattr(st, "content_id", "") or "").strip()
-        return p_state == "IDLE" or (p_state == "UNKNOWN" and not c_id)
+        p_state = str(getattr(st, "player_state", "") or "UNKNOWN").upper() if st else "UNKNOWN"
+        idle_reason = str(getattr(st, "idle_reason", "") or "").upper() if st else ""
+        c_id = str(getattr(st, "content_id", "") or "").strip() if st else ""
+
+        if p_state in {"PLAYING", "BUFFERING"}:
+            return "active"
+        if p_state == "PAUSED":
+            return "stopped"
+        if p_state == "IDLE":
+            if idle_reason in {"ERROR", "FINISHED"}:
+                return "crashed"
+            return "stopped"
+        if p_state == "UNKNOWN" and not c_id and expected_sid and cur_sid and cur_sid != expected_sid:
+            return "crashed"
+        return "stopped"
+
+    def _is_cast_receiver_dropped(self, name: str, cast: Any) -> bool:
+        """Return True if a tracked Cast receiver is no longer actively playing."""
+        return self._classify_receiver_state(name, cast) != "active"
 
     def _try_self_heal(self, name: str) -> bool:
         """Bounded self-healing recovery (max 3 retries per 15 min) when a bridge-started Cast stream crashes."""
@@ -218,16 +237,24 @@ class ChromecastBackend(SpeakerBackend):
             attempt = len(history)
 
         try:
-            logger.warning("Cast session on %s ('%s') dropped unexpectedly; auto-recovering (%d/3)", name, station.get("title"), attempt)
+            logger.warning("Cast session on %s ('%s') crashed; auto-recovering (%d/3)", name, station.get("title"), attempt)
             self.play_stream(name, station, volume=vol)
             return True
         except Exception as exc:
             logger.warning("Cast auto-recovery failed on %s: %s", name, exc)
             return False
 
+    def _clear_speaker_state(self, name: str) -> None:
+        with self._lock:
+            self._now_playing.pop(name, None)
+            self._session_ids.pop(name, None)
+            self._recovery_history.pop(name, None)
+
     def get_status(self, scan: bool = False) -> dict[str, NowPlayingInfo]:
         now = time.time()
-        # Lightweight liveness check on already-known active Cast sockets (detects blank CC1AD845 crash immediately)
+        # Lightweight liveness check on already-known active Cast sockets:
+        # - 'stopped' (voice/app stop, pause, takeover) -> prune immediately, NEVER restart
+        # - 'crashed' (CC1AD845 ERROR/FINISHED/blank OOM relaunch) -> bounded self-heal
         for name in list(self._now_playing.keys()):
             with self._lock:
                 cast = self._devices.get(name)
@@ -236,11 +263,12 @@ class ChromecastBackend(SpeakerBackend):
             if cast is None or not existing or (not existing.external and (now - started) < 12.0):
                 continue
             try:
-                if self._is_cast_receiver_dropped(name, cast):
+                state_kind = self._classify_receiver_state(name, cast)
+                if state_kind == "stopped":
+                    self._clear_speaker_state(name)
+                elif state_kind == "crashed":
                     if not self._try_self_heal(name):
-                        with self._lock:
-                            self._now_playing.pop(name, None)
-                            self._session_ids.pop(name, None)
+                        self._clear_speaker_state(name)
             except Exception:
                 continue
 
@@ -250,9 +278,7 @@ class ChromecastBackend(SpeakerBackend):
                 try:
                     cast.wait(timeout=3)
                     if self._is_local_hardware_input(cast):
-                        with self._lock:
-                            self._now_playing.pop(name, None)
-                            self._session_ids.pop(name, None)
+                        self._clear_speaker_state(name)
                         continue
                     mc = cast.media_controller
                     st = mc.status
@@ -276,11 +302,13 @@ class ChromecastBackend(SpeakerBackend):
                                     external=True,
                                 )
                                 self._session_ids[name] = cur_sid
-                    elif self._is_cast_receiver_dropped(name, cast):
-                        if not self._try_self_heal(name):
-                            with self._lock:
-                                self._now_playing.pop(name, None)
-                                self._session_ids.pop(name, None)
+                    else:
+                        state_kind = self._classify_receiver_state(name, cast)
+                        if state_kind == "stopped":
+                            self._clear_speaker_state(name)
+                        elif state_kind == "crashed":
+                            if not self._try_self_heal(name):
+                                self._clear_speaker_state(name)
                 except Exception:
                     continue
         with self._lock:
