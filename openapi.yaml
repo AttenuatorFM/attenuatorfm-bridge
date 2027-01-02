@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: AttenuatorFM Open Home Bridge API
-  version: 1.0.0
+  version: 1.1.1
   description: >
     Open, self-hosted HTTP & SSE protocol for connecting AttenuatorFM (iOS & iPadOS)
     to multi-room home speakers (Google Cast, Home Assistant, Sonos, and custom backends).
@@ -88,6 +88,12 @@ components:
           type: string
         external:
           type: boolean
+        proxied:
+          type: boolean
+          description: True when stream is routed through the safe LAN HTTP/1.1 chunked StreamRelay.
+        proxy_reason:
+          type: string
+          description: Reason relay was engaged (e.g. invalid_content_length).
     EQFrame:
       type: object
       required: [seq, ts, bands, rms, peak]
@@ -166,11 +172,13 @@ paths:
 
   /api/health:
     get:
-      summary: Bridge health & capability discovery
+      summary: Bridge health & capability discovery (auto-detects auth_mode)
       security: []
       responses:
         "200":
-          description: Bridge status and active backends
+          description: Bridge status, auth_mode (none | pin | token | passkey | oauth), relay_enabled, and active backends
+        "401":
+          description: Health endpoint protected behind a gateway; clients probe /auth/app-login before falling back to bearer token
 
   /api/speakers:
     get:

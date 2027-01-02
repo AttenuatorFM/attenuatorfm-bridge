@@ -21,7 +21,16 @@ All JSON requests and responses use `Content-Type: application/json; charset=utf
 
 ## 2. Authentication & Deep-Link Session Handoff
 
-AttenuatorFM authenticates via an interactive browser session (`ASWebAuthenticationSession`) that returns a bearer token through the custom URL scheme `attenuator://auth-callback`.
+AttenuatorFM (`Build 1.0.0 (11)+`) supports **automatic authentication detection** via a single **`CONNECT TO BRIDGE`** button — allowing any self-hosted bridge to choose its own auth model:
+
+1. **Pre-flight probe:** The app sends an unauthenticated `GET /api/health` and inspects `auth_mode`:
+   - **`"none"`** *(private LAN / Tailscale)* → connects immediately with zero login popup.
+   - **`"token"`** → reveals an inline **Access Token (Bearer)** field saved to Keychain.
+   - **`"pin"`, `"passkey"`, `"oauth"`, custom web login, or omitted (`null`)** → launches `ASWebAuthenticationSession` at `/auth/app-login?redirect=attenuator://auth-callback`.
+2. **Gateway-protected `/api/health` (`401` / `403`):** If `/api/health` itself sits behind a Passkey, Cloudflare Access, Authelia, or Authentik gateway, AttenuatorFM probes `GET /auth/app-login?redirect=attenuator://auth-callback`:
+   - **`200–399`** → launches the interactive web/Passkey sign-in sheet immediately.
+   - Otherwise → reveals the **Access Token (Bearer)** field.
+3. Users can also expand **Advanced: Paste Bearer Token** manually for headless bridges.
 
 ### 2.1 `GET /auth/app-login?redirect=attenuator://auth-callback`
 
@@ -79,6 +88,7 @@ Quick reachability and capability probe called before sign-in.
   "backends": ["chromecast", "sonos"],
   "ai_enabled": false,
   "live_eq_enabled": true,
+  "relay_enabled": true,
   "auth_mode": "pin",
   "default_volume": 35
 }
@@ -133,11 +143,22 @@ Response (`200 OK`):
       "favicon": "https://...",
       "volume": 35,
       "track": "Artist - Song Title",
-      "external": false
+      "external": false,
+      "proxied": false,
+      "proxy_reason": ""
     }
   }
 }
 ```
+
+### 3.3b Safe Stream Relay (`proxied` & `proxy_reason`, `v1.1.1+`)
+
+Google Nest Audio firmware (e.g. Cast `1.68`) permanently freezes its Default Media Receiver (`CC1AD845`) until reboot when fed HTTP/2 live streams advertising a bogus huge `Content-Length` header (such as Kestrel's `2147483647`). Unauthenticated LAN `POST /setup/reboot` returns `403` on Cast `1.56` / `1.68`.
+
+Bridges **SHOULD** inspect upstream headers and first-chunk magic bytes before sending a URL to Cast speakers:
+- Reject Flash Video (`FLV\x01`) containers and non-audio responses before invoking `LOAD`.
+- Sanitize bogus `application/flv` / `video/*` MIME headers to audio MIME types.
+- For live streams with `Content-Length >= 100 MB`, optionally serve the stream through a lazy, LAN-only HTTP/1.1 chunked relay (`/relay/<random_uuid_token>`, zero `/api/*` exposed) with `Content-Length` and inline `Icy-MetaData` stripped, and report `"proxied": true` and `"proxy_reason": "invalid_content_length"` in `NowPlayingInfo` so AttenuatorFM displays an amber `RELAY` badge & toast.
 
 ### 3.4 Presets Sync (`GET / POST / DELETE`)
 

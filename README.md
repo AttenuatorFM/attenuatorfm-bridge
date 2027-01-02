@@ -118,9 +118,11 @@ When prompted by Windows Defender Firewall, allow **Private networks** so your i
    - Local LAN: `http://192.168.1.50:5005` or `http://raspberrypi.local:5005`
    - Tailscale MagicDNS: `https://my-bridge.tail1234.ts.net`
    - Custom reverse proxy / Cloudflare Tunnel: `https://radio.example.com`
-4. Tap **Sign In / Connect Home Bridge**.
-5. Enter your `BRIDGE_PIN` (or `BRIDGE_TOKEN`) in the secure sign-in sheet — AttenuatorFM automatically receives a signed session token and stores it in Apple Keychain.
-6. Tap the **Speakers** selector to see your home speaker groups and rooms alongside **LOCAL (This Device)**.
+4. Tap **Connect to Bridge** — AttenuatorFM automatically detects your bridge's auth mode:
+   - **`AUTH_MODE=none` (LAN / Tailscale):** Connects instantly with zero popup.
+   - **`AUTH_MODE=pin` / Passkey / Custom Web Login:** Opens the secure sign-in sheet (even if `/api/health` returns `401` behind a reverse proxy or SSO gateway) and stores the returned token in Apple Keychain.
+   - **`AUTH_MODE=token`:** Reveals the **Access Token (Bearer)** field (also available anytime under *Advanced: Paste Bearer Token*).
+5. Tap the **Speakers** selector to see your home speaker groups and rooms alongside **LOCAL (This Device)**.
 
 > **Works immediately with AttenuatorFM v1.0.0:** Every endpoint is dual-mounted on both `/api/*` and `/radio/api/*` (as well as `/auth/*` and `/radio/auth/*`), so you never have to worry about URL path prefixes.
 
@@ -142,7 +144,9 @@ When prompted by Windows Defender Firewall, allow **Private networks** so your i
 | `HA_ENTITIES` | *(all)* | Optional comma-separated allowlist of `media_player.*` entity IDs. |
 | `IGNORE_LOCAL_AUDIO_INPUTS` | `true` | Ignore wired/local-input pseudo-Cast apps (`BDC14BAC` / `Local Audio` / `AUX` / `Line-In` / `Optical` / `Bluetooth` / `HDMI`) during status scans while keeping those speakers available to cast to. |
 | `IGNORE_SPEAKERS` | *(empty)* | Optional comma-separated speaker names to completely hide from discovery and playback status across all backends (e.g. `TV Speaker Left,TV Speaker Right`). |
-| `CAST_SELF_HEAL` | `true` | Automatically re-cast a bridge-started Cast stream if the receiver crashes unexpectedly mid-stream (bounded to 3 retries / 15 min). |
+| `CAST_SELF_HEAL` | `true` | Automatically re-cast a bridge-started Cast stream if the receiver crashes unexpectedly mid-stream (bounded to 3 retries / 15 min). Never restarts after voice/app stops. |
+| `RELAY_ENABLED` | `true` | Enable the lazy, LAN-only HTTP/1.1 chunked `StreamRelay` to protect Cast speakers from bogus huge `Content-Length` headers (e.g. `2147483647` on Nest Audio firmware `1.68`). |
+| `RELAY_PORT` | `5006` | Local listening port for `StreamRelay` (bound lazily only when needed; serves **only** random UUID tokens `/relay/<token>`). |
 | `ENABLE_LIVE_EQ` | `true` | Optional 30 fps server-side FFT analyzer (`PyAV` + `NumPy`) for live Cast VFD metering. |
 | `MAX_CONCURRENT_EQ_STREAMS` | `4` | Upper limit of simultaneous SSE FFT subscribers to protect low-power hosts. |
 | `AI_PROVIDER` | `none` | Optional Mood/Vibe station concierge: `none`, `gemini`, `openai`, or `ollama`. |
