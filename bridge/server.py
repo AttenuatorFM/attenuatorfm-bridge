@@ -35,6 +35,8 @@ def build_backend_manager(config: BridgeConfig) -> MultiBackendManager:
                 ChromecastBackend(
                     ignore_local_audio_inputs=config.ignore_local_audio_inputs,
                     cast_self_heal=config.cast_self_heal,
+                    relay_enabled=config.relay_enabled,
+                    relay_port=config.relay_port,
                 )
             )
         elif name in {"homeassistant", "ha"}:
@@ -99,6 +101,7 @@ def create_app(
                 "backends": [b.name for b in manager.backends],
                 "ai_enabled": cfg.ai_enabled,
                 "live_eq_enabled": eq_hub.enabled,
+                "relay_enabled": cfg.relay_enabled,
                 "schedules_enabled": cfg.enable_scheduler,
                 "timezone": scheduler.tz_name,
                 "auth_mode": cfg.auth_mode,

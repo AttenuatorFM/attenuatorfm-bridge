@@ -3,6 +3,14 @@
 All notable changes to **AttenuatorFM Open Home Bridge** are documented here.
 The HTTP/SSE wire protocol remains **100% backward-compatible** across all `1.0.x` releases — no configuration changes are required when upgrading.
 
+## [1.1.1] - 2027-01-02
+
+### Nest Audio Anti-Wedge Guard & On-Demand LAN Stream Relay
+- **Fix for Google Nest Audio `1.68` Receiver Freeze (`content-length: 2147483647`):** Some HTTP/2 Icecast/Kestrel relays advertise a bogus `2.15 GB` `Content-Length` on live streams, permanently freezing Cast's Default Media Receiver (`CC1AD845`) until the speaker is rebooted (note: unauthenticated LAN `POST /setup/reboot` returns `403` on Cast `1.56`/`1.68`).
+- **On-Demand LAN-Only `StreamRelay` (`bridge/stream_relay.py`):** Lazily binds to `RELAY_PORT` (default `5006`, toggle via `RELAY_ENABLED`), serves **only** random per-stream UUID tokens (`/relay/<token>`), enforces anti-SSRF validation, strips `Content-Length` and inline `Icy-MetaData`, and downgrades to clean HTTP/1.1 chunked audio. Returns `"proxied": true` and `"proxy_reason": "invalid_content_length"` on `NowPlayingInfo` so AttenuatorFM displays a `RELAY` badge & toast.
+- **Bad MIME & FLV Container Protection:** Rejects real Flash Video (`FLV\x01`) streams before they ever reach Cast speakers, sanitizes bogus `application/flv` / `video/*` MIME headers, and validates first-chunk audio sync bytes (`MP3`, `ADTS AAC`, `OggS`, `fLaC`, `ID3`, `#EXTM3U`).
+- **Home Assistant Add-on `1.1.1`:** Added `relay_enabled` and `relay_port` options and expanded unit test suite (`15 / 15` passing).
+
 ## [1.1.0] - 2027-01-01
 
 ### Local Program Timer / Radio Start Scheduler (`/api/schedules`)

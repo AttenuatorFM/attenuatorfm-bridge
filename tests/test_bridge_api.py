@@ -493,6 +493,7 @@ class BridgeAPITestCase(unittest.TestCase):
         }
 
         # Every deliberate user/voice/app stop must clear state WITHOUT auto-restarting
+        from unittest.mock import patch as _patch
         deliberate_stop_cases = [
             ("voice_stop_exited_app", "", "UNKNOWN", None, ""),
             ("backdrop_idle", "E8C28D3C", "UNKNOWN", None, ""),
@@ -500,34 +501,37 @@ class BridgeAPITestCase(unittest.TestCase):
             ("cast_idle_cancelled", "CC1AD845", "IDLE", "CANCELLED", station["url"]),
             ("spotify_takeover", "CC32E753", "PLAYING", None, "spotify:track:123"),
         ]
-        for label, app_id, p_state, idle_reason, content_id in deliberate_stop_cases:
+        mock_probe = {"final_url": station["url"], "content_type": "audio/mpeg", "needs_relay": False, "relay_reason": ""}
+        with _patch("bridge.backends.chromecast.inspect_stream_for_cast", return_value=mock_probe):
+            for label, app_id, p_state, idle_reason, content_id in deliberate_stop_cases:
+                played_calls.clear()
+                backend = ChromecastBackend(cast_self_heal=True)
+                fake = FakeCast()
+                backend._devices["Downstairs"] = fake
+                backend.play_stream("Downstairs", station, volume=30)
+                self.assertEqual(len(played_calls), 1)
+
+                backend._started_at["Downstairs"] -= 60.0
+                fake.app_id = app_id
+                fake.media_controller.status = SimpleNamespace(
+                    player_state=p_state, idle_reason=idle_reason, content_id=content_id, title=""
+                )
+                status = backend.get_status(scan=False)
+                self.assertNotIn("Downstairs", status, f"{label}: speaker should clear to Standby")
+                self.assertEqual(len(played_calls), 1, f"{label}: deliberate stop must NEVER auto-restart")
+
+            # Genuine stream fault (CC1AD845 still active + IDLE:ERROR) MUST still auto-recover
             played_calls.clear()
             backend = ChromecastBackend(cast_self_heal=True)
             fake = FakeCast()
             backend._devices["Downstairs"] = fake
             backend.play_stream("Downstairs", station, volume=30)
-            self.assertEqual(len(played_calls), 1)
-
-            backend._started_at["Downstairs"] -= 60.0
-            fake.app_id = app_id
-            fake.media_controller.status = SimpleNamespace(
-                player_state=p_state, idle_reason=idle_reason, content_id=content_id, title=""
-            )
-            status = backend.get_status(scan=False)
-            self.assertNotIn("Downstairs", status, f"{label}: speaker should clear to Standby")
-            self.assertEqual(len(played_calls), 1, f"{label}: deliberate stop must NEVER auto-restart")
-
-        # Genuine stream fault (CC1AD845 still active + IDLE:ERROR) MUST still auto-recover
-        played_calls.clear()
-        backend = ChromecastBackend(cast_self_heal=True)
-        fake = FakeCast()
-        backend._devices["Downstairs"] = fake
-        backend.play_stream("Downstairs", station, volume=30)
         backend._started_at["Downstairs"] -= 60.0
         fake.media_controller.status = SimpleNamespace(
             player_state="IDLE", idle_reason="ERROR", content_id=station["url"], title=""
         )
-        status = backend.get_status(scan=False)
+        with _patch("bridge.backends.chromecast.inspect_stream_for_cast", return_value=mock_probe):
+            status = backend.get_status(scan=False)
         self.assertIn("Downstairs", status)
         self.assertEqual(len(played_calls), 2)
 
@@ -637,6 +641,63 @@ class BridgeAPITestCase(unittest.TestCase):
             },
         )
         self.assertEqual(bad.status_code, 400)
+
+    def test_stream_relay_and_anti_wedge_guards(self) -> None:
+        from unittest.mock import MagicMock, patch
+        from bridge.backends.chromecast import inspect_stream_for_cast
+        from bridge.stream_relay import StreamRelay, looks_like_audio_or_hls
+
+        # 1. Magic-byte audio / FLV guard
+        self.assertTrue(looks_like_audio_or_hls(b"\xff\xfb\x92\x64" + b"\x00" * 32))
+        self.assertTrue(looks_like_audio_or_hls(b"#EXTM3U\n#EXT-X-VERSION:3\n", is_hls=True))
+        self.assertFalse(looks_like_audio_or_hls(b"FLV\x01\x04\x00\x00\x00\x09"))
+        self.assertFalse(looks_like_audio_or_hls(b"<!DOCTYPE html><html>err</html>"))
+
+        # 2. Bogus INT32_MAX Content-Length triggers relay flag
+        fake_resp = MagicMock()
+        fake_resp.status_code = 200
+        fake_resp.url = "https://example.org/live.mp3"
+        fake_resp.headers = {"content-type": "audio/mpeg", "content-length": "2147483647"}
+        fake_resp.iter_content.return_value = iter([b"\xff\xfb\x92\x64" + b"\x00" * 64])
+        with patch("bridge.backends.chromecast.requests.get", return_value=fake_resp):
+            info = inspect_stream_for_cast("https://example.org/live.mp3", {"codec": "MP3"})
+        self.assertTrue(info["needs_relay"])
+        self.assertEqual(info["relay_reason"], "invalid_content_length")
+        self.assertEqual(info["content_type"], "audio/mpeg")
+
+        # 3. Flash Video (FLV\x01) container is rejected before reaching Cast
+        flv_resp = MagicMock()
+        flv_resp.status_code = 200
+        flv_resp.url = "https://example.org/stream"
+        flv_resp.headers = {"content-type": "application/flv"}
+        flv_resp.iter_content.return_value = iter([b"FLV\x01\x04\x00\x00\x00\x09" + b"\x00" * 64])
+        with patch("bridge.backends.chromecast.requests.get", return_value=flv_resp):
+            with self.assertRaisesRegex(RuntimeError, "FLV"):
+                inspect_stream_for_cast("https://example.org/stream", {"codec": "AAC"})
+
+        # 4. Relay refuses non-public SSRF URLs and cleanly releases tokens
+        relay = StreamRelay(enabled=True, port=0)
+        try:
+            with self.assertRaises(ValueError):
+                relay.register(
+                    upstream_url="http://127.0.0.1:5005/api/health",
+                    content_type="audio/mpeg",
+                    speaker="Kitchen",
+                )
+            with patch("bridge.stream_relay.is_public_stream_url", return_value=True), \
+                 patch("bridge.stream_relay.detect_lan_ip", return_value="192.168.1.50"):
+                tok, relay_url = relay.register(
+                    upstream_url="https://example.org/live.mp3",
+                    content_type="audio/mpeg",
+                    speaker="Kitchen",
+                    reason="invalid_content_length",
+                )
+                self.assertIn(f"/relay/{tok}", relay_url)
+                self.assertTrue(relay.is_token_active(tok))
+                relay.release_speaker("Kitchen")
+                self.assertFalse(relay.is_token_active(tok))
+        finally:
+            relay.shutdown()
 
 
 if __name__ == "__main__":

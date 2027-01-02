@@ -37,6 +37,8 @@ class NowPlayingInfo:
     volume: int | None = None
     track: str | None = None
     external: bool = False
+    proxied: bool = False
+    proxy_reason: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {
@@ -48,7 +50,10 @@ class NowPlayingInfo:
             "bitrate": self.bitrate,
             "favicon": self.favicon,
             "external": self.external,
+            "proxied": self.proxied,
         }
+        if self.proxy_reason:
+            out["proxy_reason"] = self.proxy_reason
         if self.slug:
             out["slug"] = self.slug
         if self.volume is not None:

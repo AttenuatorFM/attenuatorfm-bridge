@@ -8,11 +8,22 @@ import time
 from typing import Any
 
 from bridge.backends.base import NowPlayingInfo, SpeakerBackend, SpeakerInfo
+from bridge.stream_relay import (
+    BAD_CAST_MIMES,
+    LARGE_CONTENT_LENGTH_THRESHOLD,
+    StreamRelay,
+    looks_like_audio_or_hls,
+)
 
 try:
     import pychromecast  # type: ignore
 except ImportError:
     pychromecast = None
+
+try:
+    import requests
+except ImportError:
+    requests = None  # type: ignore
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +50,61 @@ def _hls_media_info(station: dict[str, Any], mime: str) -> dict[str, Any] | None
     return None
 
 
+def inspect_stream_for_cast(url: str, station: dict[str, Any], timeout: float = 4.5) -> dict[str, Any]:
+    """Probe a stream for bad MIME types, Flash FLV containers, or fake huge Content-Length."""
+    fallback_mime = _guess_mime(station)
+    result = {
+        "final_url": url,
+        "content_type": fallback_mime,
+        "needs_relay": False,
+        "relay_reason": "",
+    }
+    if requests is None:
+        return result
+    try:
+        resp = requests.get(url, stream=True, allow_redirects=True, timeout=(timeout, timeout))
+    except Exception:
+        return result
+    try:
+        if resp.status_code >= 400:
+            raise RuntimeError(f"HTTP {resp.status_code} (offline or geo-blocked)")
+        final_url = resp.url or url
+        raw_ct = (resp.headers.get("content-type") or "").split(";", 1)[0].strip().lower()
+        is_hls = ".m3u8" in final_url.lower() or ("mpegurl" in raw_ct and "apple" in raw_ct)
+        if raw_ct in BAD_CAST_MIMES or raw_ct.startswith("video/"):
+            content_type = fallback_mime
+        elif raw_ct and raw_ct not in {"application/octet-stream", "binary/octet-stream", "text/plain"}:
+            content_type = raw_ct
+        else:
+            content_type = fallback_mime
+
+        if content_type in {"audio/x-mpegurl", "application/x-mpegurl"} and ".m3u8" in final_url.lower():
+            content_type = "application/vnd.apple.mpegurl"
+        elif content_type == "audio/x-mpeg":
+            content_type = "audio/mpeg"
+
+        raw_cl = (resp.headers.get("content-length") or "").strip()
+        if not is_hls and raw_cl.isdigit() and int(raw_cl) >= LARGE_CONTENT_LENGTH_THRESHOLD:
+            result["needs_relay"] = True
+            result["relay_reason"] = "invalid_content_length"
+
+        first = b""
+        for chunk in resp.iter_content(chunk_size=2048):
+            if chunk:
+                first = chunk
+                break
+        if first and first.lstrip().startswith(b"FLV\x01"):
+            raise RuntimeError("Stream uses unsupported Flash Video (FLV) container — pick another stream.")
+        if first and not looks_like_audio_or_hls(first, is_hls=is_hls):
+            raise RuntimeError("Stream returned invalid or non-audio data.")
+
+        result["final_url"] = final_url
+        result["content_type"] = content_type
+        return result
+    finally:
+        resp.close()
+
+
 class ChromecastBackend(SpeakerBackend):
     name = "chromecast"
 
@@ -47,9 +113,12 @@ class ChromecastBackend(SpeakerBackend):
         *,
         ignore_local_audio_inputs: bool = True,
         cast_self_heal: bool = True,
+        relay_enabled: bool = True,
+        relay_port: int = 5006,
     ) -> None:
         self.ignore_local_audio_inputs = ignore_local_audio_inputs
         self.cast_self_heal = cast_self_heal
+        self.relay = StreamRelay(enabled=relay_enabled, port=relay_port, max_streams=6)
         self._lock = threading.Lock()
         self._devices: dict[str, Any] = {}
         self._now_playing: dict[str, NowPlayingInfo] = {}
@@ -102,15 +171,39 @@ class ChromecastBackend(SpeakerBackend):
         cast = self._get_cast(speaker)
         if volume is not None:
             cast.set_volume(max(0.0, min(1.0, volume / 100.0)))
+        probe = inspect_stream_for_cast(str(station["url"]), station)
+        final_url = str(probe["final_url"])
+        mime = str(probe["content_type"])
+        cast_url = final_url
+        proxied = False
+        proxy_reason = ""
+        if probe.get("needs_relay"):
+            if not self.relay.enabled:
+                raise RuntimeError(
+                    f"Stream uses a dangerous live Content-Length ({probe['relay_reason']}) "
+                    "that can freeze Cast speakers, and local relay is disabled."
+                )
+            host_ip = str(getattr(cast.cast_info, "host", "") or "")
+            _tok, cast_url = self.relay.register(
+                upstream_url=final_url,
+                content_type=mime,
+                speaker=speaker,
+                speaker_ip=host_ip,
+                reason=str(probe.get("relay_reason") or "invalid_content_length"),
+            )
+            proxied = True
+            proxy_reason = str(probe.get("relay_reason") or "invalid_content_length")
+        else:
+            self.relay.release_speaker(speaker)
+
         mc = cast.media_controller
-        mime = _guess_mime(station)
         mc.play_media(
-            station["url"],
+            cast_url,
             mime,
             title=station.get("title") or "Live Radio",
             thumb=station.get("favicon") or None,
             stream_type="LIVE",
-            media_info=_hls_media_info(station, mime),
+            media_info=_hls_media_info({"url": final_url}, mime),
         )
         mc.block_until_active(timeout=10)
         vol_level = getattr(getattr(cast, "status", None), "volume_level", None)
@@ -119,13 +212,15 @@ class ChromecastBackend(SpeakerBackend):
         entry = NowPlayingInfo(
             speaker=speaker,
             title=str(station.get("title") or "Live Radio"),
-            url=str(station["url"]),
+            url=final_url,
             slug=station.get("slug"),
             country=str(station.get("country") or ""),
             codec=str(station.get("codec") or ""),
             bitrate=int(station.get("bitrate") or 0),
             favicon=str(station.get("favicon") or ""),
             volume=resolved_vol,
+            proxied=proxied,
+            proxy_reason=proxy_reason,
         )
         with self._lock:
             self._now_playing[speaker] = entry
@@ -144,6 +239,7 @@ class ChromecastBackend(SpeakerBackend):
                 stopped.append(name)
             except Exception:
                 pass
+            self.relay.release_speaker(name)
             with self._lock:
                 self._now_playing.pop(name, None)
                 self._session_ids.pop(name, None)
@@ -245,6 +341,7 @@ class ChromecastBackend(SpeakerBackend):
             return False
 
     def _clear_speaker_state(self, name: str) -> None:
+        self.relay.release_speaker(name)
         with self._lock:
             self._now_playing.pop(name, None)
             self._session_ids.pop(name, None)

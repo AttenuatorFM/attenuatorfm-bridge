@@ -57,6 +57,12 @@ class BridgeConfig:
     cast_self_heal: bool = field(
         default_factory=lambda: _parse_bool(os.getenv("CAST_SELF_HEAL"), True)
     )
+    relay_enabled: bool = field(
+        default_factory=lambda: _parse_bool(os.getenv("RELAY_ENABLED"), True)
+    )
+    relay_port: int = field(
+        default_factory=lambda: int(os.getenv("RELAY_PORT", "5006"))
+    )
 
     # Optional server-side 30fps FFT EQ streaming
     enable_live_eq: bool = field(default_factory=lambda: _parse_bool(os.getenv("ENABLE_LIVE_EQ"), True))
