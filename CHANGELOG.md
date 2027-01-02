@@ -3,6 +3,13 @@
 All notable changes to **AttenuatorFM Open Home Bridge** are documented here.
 The HTTP/SSE wire protocol remains **100% backward-compatible** across all `1.0.x` releases — no configuration changes are required when upgrading.
 
+## [Unreleased]
+
+### BBC RMS Live Track Metadata & 320 kbps BBC Radio 1 Starter Preset
+- **BBC HLS Now-Playing Ticker (`bridge/directory.py`):** Added `extract_bbc_service_id()` and `fetch_bbc_rms_track()` (with a 15-second cache matching BBC's CDN `Cache-Control`) so `/api/track` returns live `Artist — Song` metadata for BBC HLS stations (`bbc_radio_one`, `bbc_6music`, etc.) that omit in-band ICY `StreamTitle`.
+- **Upgraded Starter Preset (`bridge/presets_store.py`):** Switched the default `bbc-radio-1` starter preset from the `96 kbps` feed to BBC's worldwide **`320 kbps` AAC** Akamai HLS stream (`bbc_radio_one-audio=320000.norewind.m3u8`).
+- **Tests:** Expanded unit test suite (`16 / 16` passing).
+
 ## [1.1.1] - 2027-01-02
 
 ### Nest Audio Anti-Wedge Guard & On-Demand LAN Stream Relay

@@ -699,6 +699,54 @@ class BridgeAPITestCase(unittest.TestCase):
         finally:
             relay.shutdown()
 
+    def test_bbc_rms_track_metadata_and_320k_starter_preset(self) -> None:
+        from unittest.mock import MagicMock, patch
+
+        from bridge.directory import _bbc_track_cache, extract_bbc_service_id, fetch_bbc_rms_track
+        from bridge.presets_store import STARTER_PRESETS
+
+        bbc = STARTER_PRESETS[0]
+        self.assertEqual(bbc["slug"], "bbc-radio-1")
+        self.assertEqual(bbc["bitrate"], 320)
+        self.assertEqual(extract_bbc_service_id(bbc["url"]), "bbc_radio_one")
+        self.assertEqual(
+            extract_bbc_service_id(
+                "https://a.files.bbci.co.uk/ms6/live/3441A116/audio/simulcast/hls/nonuk/pc_hd_abr_v2/cf/bbc_6music.m3u8"
+            ),
+            "bbc_6music",
+        )
+        self.assertIsNone(extract_bbc_service_id("https://stream.radioparadise.com/aac-320"))
+
+        _bbc_track_cache.clear()
+        fresh_resp = MagicMock()
+        fresh_resp.status_code = 200
+        fresh_resp.json.return_value = {
+            "data": [
+                {
+                    "segment_type": "music",
+                    "titles": {"primary": "CHVRCHES", "secondary": "Overthinker"},
+                    "offset": {"label": "1 Minute Ago", "now_playing": False},
+                }
+            ]
+        }
+        with patch("bridge.directory.requests.get", return_value=fresh_resp):
+            self.assertEqual(fetch_bbc_rms_track("bbc_radio_one"), "CHVRCHES — Overthinker")
+
+        _bbc_track_cache.clear()
+        stale_resp = MagicMock()
+        stale_resp.status_code = 200
+        stale_resp.json.return_value = {
+            "data": [
+                {
+                    "segment_type": "music",
+                    "titles": {"primary": "Old Artist", "secondary": "Old Song"},
+                    "offset": {"label": "3 Hours Ago", "now_playing": False},
+                }
+            ]
+        }
+        with patch("bridge.directory.requests.get", return_value=stale_resp):
+            self.assertEqual(fetch_bbc_rms_track("bbc_radio_one"), "")
+
 
 if __name__ == "__main__":
     unittest.main()
